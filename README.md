@@ -5,7 +5,7 @@ This **free** and **open-source** application is available for **Android** and *
 
 It was developed under *Obstino - Assistive Technology Development Association*.
 
-**Learn more and get the app**: <www.obstino.org/uho>
+**Learn more and get the app**: <https://www.obstino.org/uho>
 
 *Click to watch* the Android app in action:  
 <a href="https://www.youtube.com/watch?v=J8FkkQMNSdc&list=PLNBBAqfM9L9f5DrWbN-Oz_rKt9RkROAe0">
