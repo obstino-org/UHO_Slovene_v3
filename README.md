@@ -9,7 +9,7 @@ It was developed under *Obstino - Assistive Technology Development Association*.
 
 *Click to watch* the Android app in action:  
 <a href="https://www.youtube.com/watch?v=J8FkkQMNSdc&list=PLNBBAqfM9L9f5DrWbN-Oz_rKt9RkROAe0">
-  <img src="https://www.github.com/obstino-org/UHO_Slovene_v3/demo.png" width="80%" alt="Watch UHO Android in action">
+  <img src="demo.png" width="80%" alt="Watch UHO Android in action">
 </a>
 
 ### How this repository is organized:
