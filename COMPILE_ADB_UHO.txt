@@ -1,0 +1,25 @@
+cd uho-izpis-android\app\release
+
+rm app-release.apks
+rm universal.apk
+
+java -jar bundletool.jar build-apks --bundle=app-release.aab --output=app-release.apks --ks=PATH_TO/android_keystore.jks --key-pass=pass:KEY_PASS --ks-key-alias=KS_KEY_ALIAS --ks-pass=pass:KS_PASS --mode=universal
+tar -xf app-release.apks -C .
+
+adb.exe uninstall com.obstino.uho_izpis
+adb.exe install universal.apk
+adb.exe shell am start -n com.obstino.uho_izpis/.MainActivity
+
+===================================================================================
+
+cd uho-podnapisi-android\app\release
+
+rm app-release.apks
+rm universal.apk
+
+java -jar bundletool.jar build-apks --bundle=app-release.aab --output=app-release.apks --ks=PATH_TO/android_keystore.jks --key-pass=pass:KEY_PASS --ks-key-alias=KS_KEY_ALIAS --ks-pass=pass:KS_PASS --mode=universal
+tar -xf app-release.apks -C .
+
+adb.exe uninstall com.obstino.uho_podnapisi
+adb.exe install universal.apk
+adb.exe shell am start -n com.obstino.uho_podnapisi/.MainActivity
