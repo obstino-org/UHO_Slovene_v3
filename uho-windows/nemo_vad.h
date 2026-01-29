@@ -87,10 +87,10 @@ public:
 			normAudio = maxNormalize(rawAudioBuffer);
 		}
 
-		vector<float> mel = computeFeatures.computeLogMel(normAudio, false);
+		vector<float> mel = computeFeatures.computeLogMel(normAudio, false, true);
 		int n_mel = mel.size() / 80;
 		
-		Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
+		//Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
 
 		std::vector<int64_t> inputAudioDims = { 1, 80, (int64_t)n_mel };
 		std::vector<int64_t> inputLengthDims = { 1 };

@@ -193,6 +193,7 @@ public:
     Ort::Env env;
     Ort::SessionOptions options;
     unique_ptr<Ort::Session> model;
+    Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
 
     NeMoPC_Tokenizer tok;
     std::locale myLocale = std::locale("");    // Slovenian locale
@@ -232,8 +233,6 @@ public:
     }
 
     PC_WordToks forward(wstring s) {
-        Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
-
         // Inputs
         vector<int64_t> tokens = tok.toTokens(s);
         vector<int64_t> tokensShape = { 1, (int64_t)tokens.size() };

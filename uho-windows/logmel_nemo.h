@@ -7,8 +7,9 @@
 #include <vector>
 #include <math.h>
 #include "kiss_fftr.h"
-#include <Eigen/Dense>
-
+#include "Eigen/Dense"
+#undef min
+#undef max
 using namespace std;
 
 #define N_FFT	512
@@ -18,15 +19,17 @@ using namespace std;
 class LogMelNeMo {
 public:
 	Eigen::MatrixXf melFilterMatrix;
+	int numFilters;
 
-	LogMelNeMo() {
-		readMelFilters(L"melfilters.bin", melFilterMatrix);
-		// melscale_fbanks shape is (257, 80)
+	LogMelNeMo(wstring melFiltersPath=L"melfilters.bin", int numFilters=80) {
+		this->numFilters = numFilters;
+		readMelFilters(melFiltersPath, melFilterMatrix);
+		// melscale_fbanks shape is (257, numFilters)
 	}
 
 	void readMelFilters(wstring path, Eigen::MatrixXf& M) {
-		//Eigen::MatrixXf M(257, 80);
-		M.resize(257, 80);
+		//Eigen::MatrixXf M(257, numFilters);
+		M.resize(257, numFilters);
 		FILE* f;
 		_wfopen_s(&f, path.c_str(), L"rb");
 		if (!f)
@@ -192,7 +195,7 @@ public:
 	}
 
 	// Based on the approach taken by https://github.com/istupakov/onnx-asr/blob/main/preprocessors/nemo.py
-	vector<float> computeLogMel(vector<float>& x, bool normalizeFeatures=true)
+	vector<float> computeLogMel(vector<float>& x, bool normalizeFeatures=true, bool transpose=true)
 	{
 		float logGuardConst = pow(2.0f, -24);
 		vector<vector<kiss_fft_cpx>> stft1 = computeSTFT(x);
@@ -203,8 +206,8 @@ public:
 		toMatrix(stft2, spectrumMatrix);
 		//wcout << spectrumMatrix.rows() << L" x " << spectrumMatrix.cols() << endl;
 
-		// Multiply matrices of shapes (N_time, 257) x (257, 80) to obtain matrix outMul of shape (N_time, 80)
-		// Here 257 is n_fft/2 + 1, and 80 is number of mel filters
+		// Multiply matrices of shapes (N_time, 257) x (257, numFilters) to obtain matrix outMul of shape (N_time, numFilters)
+		// Here 257 is n_fft/2 + 1, and numFilters is number of mel filters
 		Eigen::MatrixXf outMul = spectrumMatrix * melFilterMatrix;
 
 		//wcout << outMul.rows() << L" x " << outMul.cols() << endl;
@@ -216,13 +219,17 @@ public:
 		}
 
 		Eigen::MatrixXf norm;
-		
 		if (normalizeFeatures)
 			normalize(outMul, norm);
 		else
 			norm = outMul;
 
-		vector<float> output = flatten(norm.transpose());
+		vector<float> output;
+		if (transpose)
+			output = flatten(norm.transpose());
+		else
+			output = flatten(norm);
+
 		return output;
 	}
 };

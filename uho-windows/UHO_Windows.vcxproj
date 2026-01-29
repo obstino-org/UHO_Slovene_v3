@@ -141,7 +141,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
-      <SubSystem>Windows</SubSystem>
+      <SubSystem>Console</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -163,6 +163,7 @@
     <ClInclude Include="logmel_nemo.h" />
     <ClInclude Include="main.h" />
     <ClInclude Include="nemo_inference.h" />
+    <ClInclude Include="nemo_sortformer.h" />
     <ClInclude Include="nemo_vad.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="stream.h" />

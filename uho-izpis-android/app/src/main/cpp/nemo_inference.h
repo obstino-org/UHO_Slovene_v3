@@ -18,17 +18,17 @@ using namespace std;
 
 static vector<float> PreemphasizeAndNormalize(vector<float>& in)
 {
-    double filter_factor = 0.97;
+    float filter_factor = 0.97f;
     vector<float> dout;
 
-    int num = in.size();
+    int num = (int)in.size();
     float dmax;
 
     dout = vector<float>(num);
 
     dmax = 0.0f;
     for (int k = 1; k < (int)num; k++) {
-        dout[k] = (float)in[k] - filter_factor * (double)in[k - 1];
+        dout[k] = (float)in[k] - filter_factor * in[k - 1];
         if (fabs(dout[k]) > dmax)
             dmax = fabs(dout[k]);
     }
@@ -90,6 +90,7 @@ public:
     Ort::Env env;
     unique_ptr<Ort::Session> model;
     Ort::SessionOptions options;
+    Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
 
     int blkTokenId;
     wstring spaceTokenText = L"\u2581";
@@ -109,13 +110,13 @@ public:
         float lastSilenceTime = 0.0f;
 
         NeMoOut(vector<int> rawOutTokens, vector<float> rawOutProbs, vector<int> uniqueOutTokens, vector<float> uniqueOutProbs, vector<float> uniqueTokTimestamps, float firstSilenceTime, float lastSilenceTime) :
-            rawOutTokens(rawOutTokens),
-            rawOutProbs(rawOutProbs),
-            uniqueOutTokens(uniqueOutTokens),
-            uniqueOutProbs(uniqueOutProbs),
-            uniqueTokTimestamps(uniqueTokTimestamps),
-            firstSilenceTime(firstSilenceTime),
-            lastSilenceTime(lastSilenceTime)
+                rawOutTokens(rawOutTokens),
+                rawOutProbs(rawOutProbs),
+                uniqueOutTokens(uniqueOutTokens),
+                uniqueOutProbs(uniqueOutProbs),
+                uniqueTokTimestamps(uniqueTokTimestamps),
+                firstSilenceTime(firstSilenceTime),
+                lastSilenceTime(lastSilenceTime)
         {}
 
     };
@@ -195,16 +196,15 @@ public:
         prepareTokenData(manager);
 
         env = Ort::Env(
-            OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,//OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-            "nemo_inference");
+                OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,//OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
+                "nemo_inference");
         options.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
 
-        uint32_t nnapi_flags = 0;
-
+        //uint32_t nnapi_flags = 0;
         //nnapi_flags |= NNAPI_FLAG_USE_FP16;
         //Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_Nnapi(options, nnapi_flags));
 
-        // ! DO NOT USE NNAPI, on Samsung Tab S7 it leads to SLOW execution
+        // DO NOT USE NNAPI, on Samsung Tab S7 it leads to SLOW execution
 
         vector<uint8_t> modelData = readAsset(manager, (char*)modelPath.c_str()); //"model.onnx");
 
@@ -271,12 +271,10 @@ public:
         return toks;
     }
 
-    NeMoOut forward(vector<float>& x, float compressFactor=1.0f) {
-        Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
-
-        vector<float> mel = logMelInst.computeLogMel(x, compressFactor);
+    NeMoOut forward(vector<float>& x) {
+        vector<float> mel = logMelInst.computeLogMel(x);
         int n_mel = mel.size() / 80;
-
+        
         std::vector<int64_t> inputAudioDims = { 1, 80, (int64_t)n_mel };
         std::vector<int64_t> inputLengthDims = { 1 };
         vector<int64_t> inputLength = { (int64_t)n_mel };
@@ -392,11 +390,12 @@ public:
         }
         //wprintf(L"\n");
 
+        /*
         // Apply compress factor
         for(int i = 0; i < uniqueTokTimestamps.size(); i++)
             uniqueTokTimestamps[i] *= compressFactor;
         firstSilenceTime *= compressFactor;
-        lastSilenceTime *= compressFactor;
+        lastSilenceTime *= compressFactor;*/
 
         NeMoOut output = NeMoOut(rawOutTokens, rawOutProbs, uniqueOutTokens, uniqueOutProbs, uniqueTokTimestamps, firstSilenceTime, lastSilenceTime);
         return output;

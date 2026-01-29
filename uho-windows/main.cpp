@@ -911,7 +911,7 @@ void printoutThread()
 	return;
 }
 
-int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
+int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 {
 	_setmode(_fileno(stdout), _O_U16TEXT);	// needed for std::towlower etc.
 	// Set console output to UTF-8
@@ -980,10 +980,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 
 void test();
 
-/*int main() {
+int main() {
 	// test(); return 0;
 	return _WinMain(GetModuleHandle(NULL), 0, GetCommandLineA(), SW_SHOW);
-}*/
+}
 
 void test() {
 	_setmode(_fileno(stdout), _O_U16TEXT);

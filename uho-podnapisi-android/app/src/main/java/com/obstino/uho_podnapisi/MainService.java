@@ -692,7 +692,7 @@ public class MainService extends AccessibilityService {
 
                         layoutParams.y -= (int) dy;
                         layoutParams.y = Math.clamp(layoutParams.y, 0, getTextViewMaxY());
-                        Log.i("UHO2", "UPDATEVIEWLAYOUT");
+                        //Log.i("UHO2", "UPDATEVIEWLAYOUT");
                         windowManager.updateViewLayout(layout, layoutParams);
                     }
 

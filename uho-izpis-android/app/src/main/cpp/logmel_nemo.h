@@ -6,10 +6,10 @@
 #include <iostream>
 #include <vector>
 #include <math.h>
-#include <android/log.h>
 #include "kiss_fftr.h"
-#include <Eigen/Dense>
-
+#include "Eigen/Dense"
+#undef min
+#undef max
 using namespace std;
 
 #define N_FFT	512
@@ -19,11 +19,13 @@ using namespace std;
 class LogMelNeMo {
 public:
 	Eigen::MatrixXf melFilterMatrix;
+	int numFilters;
 
-	LogMelNeMo(AAssetManager *manager) {
-		readMelFilters(manager, "melfilters.bin", melFilterMatrix);
-        // melscale_fbanks shape is (257, 80)
-	}
+    LogMelNeMo(AAssetManager *manager, string melFiltersPath="melfilters.bin", int numFilters=80) {
+        this->numFilters = numFilters;
+        readMelFilters(manager, melFiltersPath, melFilterMatrix);
+        // melscale_fbanks shape is (257, numFilters)
+    }
 
     vector<uint8_t> readAsset(AAssetManager *manager, char *assetFileName) {
         __android_log_print(ANDROID_LOG_INFO, "UHO1", "Opening asset with name %s", assetFileName);
@@ -44,12 +46,13 @@ public:
         return v;
     }
 
-    /*Eigen::MatrixXf readMelFilters(string path) {
-		Eigen::MatrixXf M(257, 80);
+	/*void readMelFilters(wstring path, Eigen::MatrixXf& M) {
+		//Eigen::MatrixXf M(257, numFilters);
+		M.resize(257, numFilters);
 		FILE* f;
 		_wfopen_s(&f, path.c_str(), L"rb");
 		if (!f)
-			return M;
+			return;
 
 		for (int i = 0; i < M.rows() * M.cols(); i++) {
 			float u;
@@ -62,14 +65,12 @@ public:
 		}
 
 		fclose(f);
-
-		return M;
 	}*/
 
     // (!) MUST (!) return M by reference, because otherwise by returning matrix we get an exception
     // (issue is apparently related to Eigen's SIMD operations alignment)
     void readMelFilters(AAssetManager *manager, string path, Eigen::MatrixXf& M) {
-        M.resize(257, 80);
+        M.resize(257, numFilters);
         vector<uint8_t> buff = readAsset(manager, (char*)path.c_str());
 
         if (buff.empty())
@@ -188,7 +189,7 @@ public:
 		return out;
 	}
 
-	void toMatrix(vector <vector<float>> v, Eigen::MatrixXf &out) {
+	void toMatrix(vector <vector<float>> v, Eigen::MatrixXf& out) {
 		if (!v.size())
 			return;
 
@@ -199,7 +200,7 @@ public:
 		}
 	}
 
-	void normalize(Eigen::MatrixXf mat, Eigen::MatrixXf &mels) {
+	void normalize(Eigen::MatrixXf mat, Eigen::MatrixXf& mels) {
 		mels = mat;
 
 		int n_mel = mat.cols();
@@ -232,52 +233,20 @@ public:
 		//return mels;
 	}
 
-    vector<float> weightedSum(vector<float>& v1, vector<float>& v2, float w1, float w2)
-    {
-        // assume v1.size() == v2.size()
-        vector<float> out;
-        for(int i = 0; i < v1.size(); i++)
-            out.push_back(v1[i]*w1 + v2[i]*w2);
-        return out;
-    }
-
-    // compressFactor must be between 1.0 and 2.0
-    vector<vector<float>> compress(vector<vector<float>> stft, float compressFactor) {
-        vector<vector<float>> out;
-
-        int numFrames = stft.size();
-        for(float fIdx = 0.0f; fIdx < (float)numFrames; fIdx += compressFactor) {
-            int leftIdx = (int)fIdx;
-            int rightIdx = leftIdx + 1;
-            if((float)leftIdx == fIdx || rightIdx >= numFrames)  // no fractional part in fIdx (such as 3.0f)
-                out.push_back(stft[leftIdx]);
-            else {
-                float rightWeight = (fIdx - (float)leftIdx);    // e.g. 1.7f - 1.0f = 0.7f
-                float leftWeight = 1.0 - rightWeight;
-                out.push_back(weightedSum(stft[leftIdx], stft[rightIdx], leftWeight, rightWeight));
-            }
-        }
-
-        return out;
-    }
-
 	// Based on the approach taken by https://github.com/istupakov/onnx-asr/blob/main/preprocessors/nemo.py
-	vector<float> computeLogMel(vector<float>& x, bool normalizeFeatures=true, float compressFactor=1.0f)
+	vector<float> computeLogMel(vector<float>& x, bool normalizeFeatures=true, bool transpose=true)
 	{
 		float logGuardConst = pow(2.0f, -24);
 		vector<vector<kiss_fft_cpx>> stft1 = computeSTFT(x);
 		//wcout << stft1.size() << ", " << stft1[0].size() << endl;
 		vector <vector<float>> stft2 = computeMagnitudeSquared(stft1);
 		//wcout << stft2.size() << ", " << stft2[0].size() << endl;
-        if(compressFactor > 1.0f)
-            stft2 = compress(stft2, compressFactor);
-
 		Eigen::MatrixXf spectrumMatrix;
-        toMatrix(stft2, spectrumMatrix);
+		toMatrix(stft2, spectrumMatrix);
 		//wcout << spectrumMatrix.rows() << L" x " << spectrumMatrix.cols() << endl;
 
-		// Multiply matrices of shapes (N_time, 257) x (257, 80) to obtain matrix outMul of shape (N_time, 80)
-		// Here 257 is n_fft/2 + 1, and 80 is number of mel filters
+		// Multiply matrices of shapes (N_time, 257) x (257, numFilters) to obtain matrix outMul of shape (N_time, numFilters)
+		// Here 257 is n_fft/2 + 1, and numFilters is number of mel filters
 		Eigen::MatrixXf outMul = spectrumMatrix * melFilterMatrix;
 
 		//wcout << outMul.rows() << L" x " << outMul.cols() << endl;
@@ -289,13 +258,17 @@ public:
 		}
 
 		Eigen::MatrixXf norm;
+		if (normalizeFeatures)
+			normalize(outMul, norm);
+		else
+			norm = outMul;
 
-        if (normalizeFeatures)
-            normalize(outMul, norm);
-        else
-            norm = outMul;
+		vector<float> output;
+		if (transpose)
+			output = flatten(norm.transpose());
+		else
+			output = flatten(norm);
 
-        vector<float> output = flatten(norm.transpose());
 		return output;
 	}
 };

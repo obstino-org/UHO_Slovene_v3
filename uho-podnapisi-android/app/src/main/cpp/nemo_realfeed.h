@@ -11,11 +11,13 @@
 #include <chrono>
 #include <cstdint>
 #include <random>
+#include <set>
 //#include <io.h>	// setmode UTF8
 #include <fcntl.h>	// -||-
 #include <android/log.h>
 #include "logmel_nemo.h"
 #include "nemo_inference.h"
+#include "nemo_sortformer.h"
 #include "vad.h"
 #include "nemo_vad.h"
 #include "stream.h"
@@ -31,7 +33,7 @@ public:
     float audioPaddingTime = 0.5f;   // how much audio will be padded on left and right
 
     bool removeUnfinishedWord = true;   // don't guess last word
-    float compressFactor = 1.0f;    // Experimental! better to set to 1.0 (but always between 1.0 and 2.0)
+    //float compressFactor = 1.0f;    // Experimental! better to set to 1.0 (but always between 1.0 and 2.0)
 
     bool useVad = false;
 
@@ -44,8 +46,10 @@ public:
     //SileroVAD vad;
     NeMoVAD nemoVad;
 
+    NeMoSortformer sortformer;
+
     //NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), vad(manager) {
-    NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), nemoVad(manager, "marblenet2.onnx", 5.0f) {
+    NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), nemoVad(manager, "marblenet2.onnx", 5.0f), sortformer(manager, "sf21.int8.shrink.onnx", 9.92f) {
         /*
         __android_log_print(ANDROID_LOG_INFO, "UHO1", "reading wave asset");
         vector<float> audio = readWaveAsset(manager, "test2.wav");
@@ -193,8 +197,9 @@ public:
         int initialFullAudioLength = (int)(16000.0f * captureWindowSeconds);
         vector<float> fullAudio = vector<float>(initialFullAudioLength, 0.0f);
         NeMoInference::WordLevelOutput wlFullText;
+        vector<float> spkChgTimestamps;
 
-		while (stopLooperThread == false) {
+        while (stopLooperThread == false) {
             if(resetAudioText) {
                 fullAudio = vector<float>(initialFullAudioLength, 0.0f);
                 wlFullText = NeMoInference::WordLevelOutput();
@@ -282,6 +287,10 @@ public:
                 float dt = (float)diff / (float)16000.0;
                 for (int i = 0; i < wlFullText.timestamps.size(); i++)
                     wlFullText.timestamps[i] -= dt;
+
+                // time shift timestamps from previous iterations
+                for (float& time : spkChgTimestamps)
+                    time -= dt;
                 //wcout << "MOD FULL timestamps:\n" << wlFullText.toStringTimestamps() << endl;
             }
 
@@ -289,7 +298,7 @@ public:
             normFullAudio.insert(normFullAudio.end(), (int)(16000.0f * audioPaddingTime), 0.0f);
 
             auto t0 = chrono::high_resolution_clock::now();
-            NeMoInference::NeMoOut modelOut = model.forward(normFullAudio, compressFactor);
+            NeMoInference::NeMoOut modelOut = model.forward(normFullAudio);
             auto t1 = chrono::high_resolution_clock::now();
             __android_log_print(ANDROID_LOG_INFO, "UHO2", "model.forward took %i ms", (int)chrono::duration_cast<chrono::milliseconds>(t1-t0).count());
 
@@ -298,6 +307,7 @@ public:
 
             // Remove first few tokens that begin at < 0.5 s
             for (int i = 0; i < wlOut.timestamps.size(); i++) {
+                // shift timestamps by padding time
                 wlOut.timestamps[i] -= audioPaddingTime;    // ADDED on 19.10.2025
                 if (wlOut.timestamps[i] < 0.5)
                     continue;
@@ -342,6 +352,10 @@ public:
             if (modelOut.lastSilenceTime > (2.0f + captureStepSeconds))
                 continue;
 
+            // ##################  SPEAKER CHANGE DETECTION ####################
+            detectSpeakerChange(normFullAudio, audioChunk, spkChgTimestamps, wlFullText);
+            // #################################################################
+
             fTextCallback(wlFullText.toString());
             //fTextCallback(wlFullText.toString2(enduringSilenceCount));
 		}
@@ -350,6 +364,56 @@ public:
 		looperThread.detach();
 		wprintf(L"Detached looperThread\n");
 	}
+
+    void detectSpeakerChange(vector<float> &normFullAudio, vector<float> &audioChunk, vector<float> &spkChgTimestamps, NeMoInference::WordLevelOutput& wlFullText) {
+        float normFullAudioSeconds = (float)normFullAudio.size() / 16000.0f;
+        float audioChunkSeconds = (float)audioChunk.size() / 16000.0f;
+
+        // find current timestamps (output relative to beginning of audioChunk)
+        vector<float> spkChgOut = sortformer.forward2(audioChunk);
+        // time shift and append current timestamps, so that they can be aligned with timestamps of words
+        for (float& time : spkChgOut) {
+            time = normFullAudioSeconds - 2.0f*audioPaddingTime - audioChunkSeconds + time;
+            spkChgTimestamps.push_back(time);
+        }
+
+        // erase timestamps that aren't relevant anymore (negative times)
+        int spkChgRemoveEndIndex = -1;
+        for (int i = 0; i < spkChgTimestamps.size(); i++) {
+            if (spkChgTimestamps[i] >= 0.0f) {
+                spkChgRemoveEndIndex = i;
+                break;
+            }
+        }
+
+        if (spkChgRemoveEndIndex >= 0)
+            spkChgTimestamps.erase(spkChgTimestamps.begin(), spkChgTimestamps.begin() + spkChgRemoveEndIndex);
+
+        set<int> closestIndexes;
+        for (int i = 0; i < spkChgTimestamps.size(); i++) {
+            float spkChgTime = spkChgTimestamps[i];
+
+            // find best alignment of current speaker change time (spkChgTime) with timestamps
+            int closestIndex = -1;
+            float closestDiff = std::numeric_limits<float>::max();
+            for (int j = 0; j < wlFullText.timestamps.size(); j++) {
+                float diff = abs(wlFullText.timestamps[j] - spkChgTime);
+                if (diff < closestDiff) {
+                    closestDiff = diff;
+                    closestIndex = j;
+                }
+            }
+
+            // append "em dash" symbol if speaker change was detected
+            if (closestIndex >= 0 && closestIndexes.count(closestIndex) == 0) {
+                closestIndexes.insert(closestIndex);
+
+                wstring emDash = L"\u2014";
+                if (wlFullText.words[closestIndex].size() && wlFullText.words[closestIndex][0] != emDash[0])
+                    wlFullText.words[closestIndex] = emDash + wlFullText.words[closestIndex];
+            }
+        }
+    }
 };
 
 #endif

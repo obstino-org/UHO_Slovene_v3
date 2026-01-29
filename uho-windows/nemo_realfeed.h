@@ -1,8 +1,8 @@
 ﻿// Copyright (c) obstino-org. All rights reserved.
 // Licensed under the MIT License.
 
-#ifndef WHISPER_REALFEED_H
-#define WHISPER_REALFEED_H
+#ifndef NEMO_REALFEED_H
+#define NEMO_REALFEED_H
 
 #define _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING
 #include <stdio.h>
@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <random>
+#include <set>
 #include <io.h>	// setmode UTF8
 #include <fcntl.h>	// -||-
 #include "logmel_nemo.h"
@@ -20,6 +21,58 @@
 #include "stream.h"
 #include "dtw.h"
 #include "levenshtein.h"
+#include "nemo_sortformer.h"
+
+bool WriteBufferIntoWav(string filePath, vector<float> in)	// assumes we have 16000 fs, 1 chan, 16 bit
+{
+    FILE* f;
+    DWORD ChunkSize;
+    DWORD Subchunk1Size;
+    WORD AudioFormat;
+    WORD NumChannels;
+    DWORD SampleRate;
+    DWORD ByteRate;
+    WORD BlockAlign;
+    WORD BitsPerSample;
+    DWORD Subchunk2Size;
+
+    int num = in.size();
+    vector<short> sin;
+    for (int i = 0; i < num; i++) {
+        sin.push_back((short)(in[i] * 32767.0f));
+    }
+
+    fopen_s(&f, filePath.c_str(), "wb");
+    if (!f)
+        return false;
+
+    ChunkSize = 36 + num * 2;
+    fwrite("RIFF", 1, 4, f);
+    fwrite(&ChunkSize, 4, 1, f);
+    fwrite("WAVE", 1, 4, f);
+    fwrite("fmt ", 1, 4, f);
+    Subchunk1Size = 16;
+    fwrite(&Subchunk1Size, 4, 1, f);
+    AudioFormat = 1;
+    fwrite(&AudioFormat, 2, 1, f);
+    NumChannels = 1;
+    fwrite(&NumChannels, 2, 1, f);
+    SampleRate = 16000;
+    fwrite(&SampleRate, 4, 1, f);
+    ByteRate = SampleRate * 2;
+    fwrite(&ByteRate, 4, 1, f);
+    BlockAlign = 2;
+    fwrite(&BlockAlign, 2, 1, f);
+    BitsPerSample = 16;
+    fwrite(&BitsPerSample, 2, 1, f);
+    fwrite("data", 1, 4, f);
+    Subchunk2Size = num * 2;
+    fwrite(&Subchunk2Size, 4, 1, f);
+    fwrite((void*)sin.data(), sizeof(short), num, f);
+    fclose(f);
+
+    return true;
+}
 
 class NeMoRealFeed {
 public:
@@ -149,11 +202,13 @@ public:
 	void inferenceLoopASR(void (*fTextCallback)(wstring addedTextUTF8), bool micOrStream) {
         //SileroVAD vad(L"silero_vad_16k_op15_NEW.onnx");
         NeMoVAD nemoVad(L"marblenet2.onnx", 5.0f);
+        NeMoSortformer sortformer = NeMoSortformer(L"sf21.int8.shrink.onnx", 9.92f);
 
         NeMoInference model(L"v2.onnx");
         AudioStream stream(micOrStream);
         vector<float> fullAudio = vector<float>((int)(16000.0f * captureWindowSeconds), 0.0f);
         NeMoInference::WordLevelOutput wlFullText;
+        vector<float> spkChgTimestamps;
 
 		while (stopLooperThread == false) {
             vector<float> audioChunk = stream.getNextAudioChunk(captureStepSeconds);
@@ -168,77 +223,6 @@ public:
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 continue;
             }
-
-            // Add VAD functionality, so that silence/noise doesn't produce text
-            /*
-            bool vadAllSilence = true;
-            int vadSamples = vad.audioChunkSize;
-            vector<float> normChunk = PreemphasizeAndNormalize(audioChunk);
-            do {
-                vector<float> subChunk = vector<float>(normChunk.begin(), std::min(normChunk.end(), normChunk.begin() + vadSamples));
-                subChunk.resize(vad.audioChunkSize);
-
-                if (vad.forward(subChunk) > 0.5f) {
-                    vadAllSilence = false;
-                    //break;
-                }
-                normChunk.erase(normChunk.begin(), std::min(normChunk.end(), normChunk.begin() + vadSamples));
-            } while (normChunk.size());
-            
-            if (vadAllSilence == true) {
-                for (int i = 0; i < audioChunk.size(); i++)
-                    audioChunk[i] = 0.0f;
-            }
-            */
-
-            /*
-            static vector<float> prevAudioChunk = vector<float>(audioChunk.size(), 0.0f);
-            static bool vadPrevAllSilence = true;   // true if in prev. iter. there was all silence
-            int vadSpeechBeginSample = 0;
-
-            bool vadAllSilence = true;
-            int vadSamples = vad.audioChunkSize;
-            vector<float> normChunk = audioChunk;//PreemphasizeAndNormalize(audioChunk);
-            do {
-                vector<float> subChunk = vector<float>(normChunk.begin(), std::min(normChunk.end(), normChunk.begin() + vadSamples));
-                subChunk.resize(vad.audioChunkSize);
-                subChunk = PreemphasizeAndNormalize(subChunk);
-
-                float vadThreshold = 0.5f; //0.5f;
-                if (vad.forward(subChunk) > vadThreshold) {
-                    vadAllSilence = false;
-                    //break;    // <-- don't break, because we want to pass through all audio chunks for reliable voice detection
-                }
-
-                if (vadAllSilence == true)
-                    vadSpeechBeginSample += subChunk.size();
-
-                normChunk.erase(normChunk.begin(), std::min(normChunk.end(), normChunk.begin() + vadSamples));
-            } while (normChunk.size());
-
-            //__android_log_print(ANDROID_LOG_INFO, "UHO2", "VAD == %s", (vadAllSilence)?"Silence":"SOUND");
-
-            if (!vadAllSilence && vadPrevAllSilence) {
-                //__android_log_print(ANDROID_LOG_INFO, "UHO2", "INCLUDING? vadSpeechBeginSeconds=%.2f", (double)vadSpeechBeginSample/16000.0);
-                int numSilenceSamplesIncluded = (int)(16000.0f * 0.2f);   // 0.2 seconds of silence is included (prepended)
-                if (vadSpeechBeginSample < numSilenceSamplesIncluded) {
-                    int numSamplesFromPrevIteration = numSilenceSamplesIncluded - vadSpeechBeginSample;
-                    if (fullAudio.size() > numSamplesFromPrevIteration && prevAudioChunk.size() > numSamplesFromPrevIteration) {
-                        //__android_log_print(ANDROID_LOG_INFO, "UHO2", "INCLUDING %.2f SECONDS from prevAudioChunk", (double)numSamplesFromPrevIteration / 16000.0);
-                        // replace last "numSamplesFromPrevIteration" inside fullAudio with silence from previous audio chunk
-                        fullAudio.erase(fullAudio.end() - numSamplesFromPrevIteration, fullAudio.end());
-                        fullAudio.insert(fullAudio.end(), prevAudioChunk.end() - numSamplesFromPrevIteration, prevAudioChunk.end());
-                    }
-                }
-            }
-
-            prevAudioChunk = audioChunk;
-            if (vadAllSilence == true) {
-                for (int i = 0; i < audioChunk.size(); i++)
-                    audioChunk[i] = 0.0f;
-            }
-
-            vadPrevAllSilence = vadAllSilence;*/
 
             static vector<float> prevSilentChunks;
             float memoryPrevSilentChunks = 1.0f;    // in seconds (must be shorter than captureWindowSeconds)
@@ -294,6 +278,11 @@ public:
                 float dt = (float)diff / (float)16000.0;
                 for (int i = 0; i < wlFullText.timestamps.size(); i++)
                     wlFullText.timestamps[i] -= dt;
+
+                // time shift timestamps from previous iterations
+                for (float& time : spkChgTimestamps)
+                    time -= dt;
+
                 //wcout << "MOD FULL timestamps:\n" << wlFullText.toStringTimestamps() << endl;
             }
 
@@ -305,11 +294,21 @@ public:
             vector<float> normFullAudio = PreemphasizeAndNormalize(fullAudio);
             normFullAudio.insert(normFullAudio.end(), (int)(16000.0 * audioPaddingTime), 0.0f);
 
+            // ######### TEST DEBUG CODE ############
+            /*
+            static int counter = 0;
+            string path = "debug_"+ std::to_string(counter) + ".wav";
+            WriteBufferIntoWav(path, normFullAudio);
+            counter++;
+            */
+            // ######################################
+
             NeMoInference::NeMoOut modelOut = model.forward(normFullAudio);
             NeMoInference::WordLevelOutput wlOut = model.convertTokensToWords(modelOut);
             NeMoInference::WordLevelOutput wlMod;
 
             // DEBUG OUTPUT
+            //wcout << L"wlOut timestamps:\n" << wlOut.toStringTimestamps() << endl;
             //for (int i = 0; i < modelOut.rawOutTokens.size(); i++) {
             //    wprintf(L"%i ", modelOut.rawOutTokens[i]);
             //}
@@ -317,6 +316,9 @@ public:
 
             // Remove first few tokens that begin at < 0.5 s
             for (int i = 0; i < wlOut.timestamps.size(); i++) {
+                // shift timestamps by padding time
+                wlOut.timestamps[i] -= audioPaddingTime;    // ADDED 19.10.2025
+
                 if (wlOut.timestamps[i] < 0.5)
                     continue;
 
@@ -345,6 +347,7 @@ public:
                 }
                 else break;
             }
+
             // COMMENTED ON 28.9.2025@16:25 !!!!
             /*int numOldTimestamps = 0;
             for (int i = 0; i < wlMod.words.size(); i++) {
@@ -379,6 +382,11 @@ public:
             if (modelOut.lastSilenceTime > (2.0 + captureStepSeconds))
                 continue;
 
+            // ##################  SPEAKER CHANGE DETECTION ####################
+            detectSpeakerChange(sortformer, normFullAudio, audioChunk, spkChgTimestamps, wlFullText);
+            // #################################################################
+
+            //wcout << L"wlFullText timestamps:\n" << wlFullText.toStringTimestamps() << endl;
             fTextCallback(wlFullText.toString2(enduringSilenceCount));
 		}
 
@@ -387,6 +395,56 @@ public:
 		looperThread.detach();
 		wprintf(L"Detached looperThread\n");
 	}
+
+    void detectSpeakerChange(NeMoSortformer &sortformer, vector<float> &normFullAudio, vector<float> &audioChunk, vector<float> &spkChgTimestamps, NeMoInference::WordLevelOutput& wlFullText) {
+        float normFullAudioSeconds = (float)normFullAudio.size() / 16000.0f;
+        float audioChunkSeconds = (float)audioChunk.size() / 16000.0f;
+
+        // find current timestamps (output relative to beginning of audioChunk)
+        vector<float> spkChgOut = sortformer.forward2(audioChunk);
+        // time shift and append current timestamps, so that they can be aligned with timestamps of words
+        for (float& time : spkChgOut) {
+            time = normFullAudioSeconds - 2.0f*audioPaddingTime - audioChunkSeconds + time;
+            spkChgTimestamps.push_back(time);
+        }
+
+        // erase timestamps that aren't relevant anymore (negative times)
+        int spkChgRemoveEndIndex = -1;
+        for (int i = 0; i < spkChgTimestamps.size(); i++) {
+            if (spkChgTimestamps[i] >= 0.0f) {
+                spkChgRemoveEndIndex = i;
+                break;
+            }
+        }
+
+        if (spkChgRemoveEndIndex >= 0)
+            spkChgTimestamps.erase(spkChgTimestamps.begin(), spkChgTimestamps.begin() + spkChgRemoveEndIndex);
+
+        set<int> closestIndexes;
+        for (int i = 0; i < spkChgTimestamps.size(); i++) {
+            float spkChgTime = spkChgTimestamps[i];
+
+            // find best alignment of current speaker change time (spkChgTime) with timestamps
+            int closestIndex = -1;
+            float closestDiff = std::numeric_limits<float>::max();
+            for (int j = 0; j < wlFullText.timestamps.size(); j++) {
+                float diff = abs(wlFullText.timestamps[j] - spkChgTime);
+                if (diff < closestDiff) {
+                    closestDiff = diff;
+                    closestIndex = j;
+                }
+            }
+
+            // append "em dash" symbol if speaker change was detected
+            if (closestIndex >= 0 && closestIndexes.count(closestIndex) == 0) {
+                closestIndexes.insert(closestIndex);
+
+                wstring emDash = L"\u2014";
+                if (wlFullText.words[closestIndex].size() && wlFullText.words[closestIndex][0] != emDash[0])
+                    wlFullText.words[closestIndex] = emDash + wlFullText.words[closestIndex];
+            }
+        }
+    }
 };
 
 #endif

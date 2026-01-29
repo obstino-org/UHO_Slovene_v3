@@ -29,6 +29,7 @@
 #include "nemo_inference.h"
 #include "nemo_realfeed.h"
 #include "nemo_punct_capit.h"
+#include "nemo_sortformer.h"
 #include "stream.h"
 
 #define STEP_SETTING_SPEED 0
@@ -98,6 +99,8 @@ Java_com_obstino_uho_1podnapisi_MainService_nativeAddNewAudio(
     env->ReleaseFloatArrayElements(audioArray, audio, 0);
 }
 
+vector<float> readWaveAsset(AAssetManager *manager, char *assetFileName);
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_obstino_uho_1podnapisi_MainService_nativeStartASR(
         JNIEnv* env,
@@ -136,4 +139,21 @@ Java_com_obstino_uho_1podnapisi_MainService_nativeStopASR(
     }
 
     nrf = nullptr;
+}
+
+vector<float> readWaveAsset(AAssetManager *manager, char *assetFileName) {
+    AAsset *asset = AAssetManager_open(manager, assetFileName, AASSET_MODE_BUFFER);
+    uint8_t *buffer = (uint8_t*)AAsset_getBuffer(asset);
+    long len = AAsset_getLength(asset);
+
+    // skip 44 bytes (headers and everything), assume we have 16kHz mono WAV file
+    short *v = (short*)((unsigned long)buffer + 44);
+    unsigned long vSize = (len - 44)/2;
+
+    // convert to floating point
+    vector<float> ret;
+    for(int i = 0; i < vSize; i++)
+        ret.push_back((float)v[i] / 32768.0f);
+
+    return ret;
 }
