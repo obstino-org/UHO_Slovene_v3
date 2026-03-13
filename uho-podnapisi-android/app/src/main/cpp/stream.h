@@ -94,7 +94,17 @@ public:
         return actualOut;
     }
 
-    MainStream() { }
+    atomic<float> timeASR;
+
+    float getTimeASR() {
+        return timeASR;
+    }
+
+    void setTimeASR(float seconds) {
+        timeASR = seconds;
+    }
+
+    MainStream(): timeASR(0.0f) { }
 };
 
 #endif //UHO_STREAM_H

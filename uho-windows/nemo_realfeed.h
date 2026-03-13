@@ -202,13 +202,15 @@ public:
 	void inferenceLoopASR(void (*fTextCallback)(wstring addedTextUTF8), bool micOrStream) {
         //SileroVAD vad(L"silero_vad_16k_op15_NEW.onnx");
         NeMoVAD nemoVad(L"marblenet2.onnx", 5.0f);
-        NeMoSortformer sortformer = NeMoSortformer(L"sf21.int8.shrink.onnx", 9.92f);
+        NeMoSortformer sortformer = NeMoSortformer(L"sf21.int8.shrink.onnx", 9.92f); // 4.96f);
 
         NeMoInference model(L"v2.onnx");
         AudioStream stream(micOrStream);
         vector<float> fullAudio = vector<float>((int)(16000.0f * captureWindowSeconds), 0.0f);
         NeMoInference::WordLevelOutput wlFullText;
         vector<float> spkChgTimestamps;
+
+        fTextCallback(L"");
 
 		while (stopLooperThread == false) {
             vector<float> audioChunk = stream.getNextAudioChunk(captureStepSeconds);
@@ -363,11 +365,13 @@ public:
 
             wcout << "\nMod: " << wlMod.toString() << endl;
 
+            bool removeLast = false;
             // If last word is cut in-between speech (last silence time is low), remove it
             if (removeUnfinishedWord && modelOut.lastSilenceTime < (0.1f + audioPaddingTime) && !wlMod.words.empty()) {
-                wlMod.words.pop_back();
-                wlMod.timestamps.pop_back();
-                wlMod.probs.pop_back();
+                removeLast = true;
+                //wlMod.words.pop_back();
+                //wlMod.timestamps.pop_back();
+                //wlMod.probs.pop_back();
             }
 
             //wcout << "ALIGNING " << "\nFull: " << wlFullText.toString() << "\nMod: " << wlMod.toString() << endl;
@@ -379,12 +383,16 @@ public:
             //    continue;
             //}
             
-            if (modelOut.lastSilenceTime > (2.0 + captureStepSeconds))
-                continue;
-
             // ##################  SPEAKER CHANGE DETECTION ####################
             detectSpeakerChange(sortformer, normFullAudio, audioChunk, spkChgTimestamps, wlFullText);
             // #################################################################
+            if (removeLast && !wlFullText.words.empty()) {
+                wlFullText.words.pop_back();
+                wlFullText.timestamps.pop_back();
+            }
+
+            if (modelOut.lastSilenceTime > (2.0 + captureStepSeconds))
+                continue;
 
             //wcout << L"wlFullText timestamps:\n" << wlFullText.toStringTimestamps() << endl;
             fTextCallback(wlFullText.toString2(enduringSilenceCount));

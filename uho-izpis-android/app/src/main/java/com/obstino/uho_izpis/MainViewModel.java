@@ -232,4 +232,5 @@ public class MainViewModel extends ViewModel {
 
     public native void nativeAddNewAudio(float[] audio);
     public native String nativeGetNewText();
+    public native float nativeGetTimeASR();
 }

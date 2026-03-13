@@ -3,18 +3,26 @@
 
 package com.obstino.uho_podnapisi;
 
+import static com.obstino.uho_podnapisi.MainActivity.isAccessibilityServiceEnabled;
+
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
+import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.RadioButton;
 
 //import androidx.activity.EdgeToEdge;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+//import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 public class SettingsActivity extends AppCompatActivity {
     static int [] fontSizes = { 10, 15, 20, 30 };
@@ -29,6 +37,8 @@ public class SettingsActivity extends AppCompatActivity {
     RadioButton radioNormalFont;
     RadioButton radioMediumFont;
     RadioButton radioLargeFont;
+
+    Button buttonExit;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -115,5 +125,43 @@ public class SettingsActivity extends AppCompatActivity {
                 editor.apply();
             }
         });
+
+        buttonExit = findViewById(R.id.button_exit);
+        buttonExit.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("Popolni izklop aplikacije")
+                        .setMessage(
+                                "Ali ste prepričani, da želite aplikacijo popolnoma izklopiti?\n" +
+                                "V takšnem primeru bo jo ob prihodnjem zagonu potrebno v nastavitvah za dostopnost ponovno omogočiti.")
+                        .setPositiveButton("Da", (dialog, which) -> {
+                            Log.i("UHO_Settings", "Full shutdown triggered");
+                            sendBroadcastMessage(MainActivity.MSG_FORCESTOP);
+                            setResult(MainActivity.RESULT_EXIT);
+                            finish();
+                        })
+                        .setNegativeButton("Ne", (dialog, which) -> {
+                            // Stay in parent activity
+                            dialog.dismiss();
+                        })
+                        .show();
+            }
+        });
+    }
+
+    // TODO MAKE STATIC
+    void sendBroadcastMessage(int msg) {
+        if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+            return;
+
+        //Intent serviceIntent = new Intent(getApplicationContext(), MainService.class);
+        //serviceIntent.putExtra("msg", msg);
+        //startForegroundService(serviceIntent);
+        Intent intent = new Intent(MainService.BROADCAST_EVENT_NAME);
+        intent.putExtra("msg", msg);
+        //intent.setPackage(getPackageName());
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
     }
 }

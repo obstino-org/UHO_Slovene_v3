@@ -1,6 +1,10 @@
 // Copyright (c) obstino-org. All rights reserved.
 // Licensed under the MIT License.
 
+// IMPORTANT NOTE:
+// PortAudio used is (w/ WASAPI loopback) https://github.com/PortAudio/portaudio/tree/5d01510dc907c1791a4945c9bc4dd6d403c9a410
+// Compiled using: make .. -G "Visual Studio 16 2019" -A x64 -DPA_USE_WASAPI=ON -DPA_USE_WDMKS=ON -DPA_USE_WMME=ON -DPA_USE_DS=ON && cmake --build . --config Release
+
 #ifndef STREAM_H
 #define STREAM_H
 
@@ -200,13 +204,13 @@ public:
             this);
 
         if (err1 != paNoError) {
-            printf("Error opening stream: %s\n", Pa_GetErrorText(err1));
+            wprintf(L"Error opening stream: %hs\n", Pa_GetErrorText(err1));
             return;
         }
 
         PaError err2 = Pa_StartStream(stream);
         if (err2 != paNoError) {
-            printf("Error starting stream: %s\n", Pa_GetErrorText(err2));
+            wprintf(L"Error starting stream: %hs\n", Pa_GetErrorText(err2));
             return;
         }
     }

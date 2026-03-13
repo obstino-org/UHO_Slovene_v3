@@ -115,7 +115,7 @@ public:
 			}
 		}
 
-		cout << mel_T.size() << "; " << mel_T[0].size() << endl;  // example output: 80; 3000
+		wcout << mel_T.size() << "; " << mel_T[0].size() << endl;  // example output: 80; 3000
 
 		return mel_T;
 	}

@@ -4,7 +4,7 @@
 !include MUI2.nsh
 
 ; Name of the installer
-Name "UHO Windows v3.0.0"
+Name "UHO Windows v3.1.0"
 
 ; Output installer file
 OutFile "UHO_Install.exe"
@@ -20,7 +20,7 @@ RequestExecutionLevel user
 !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchApp"
 
 !define MUI_FINISHPAGE_RUN_TEXT "Zaženi UHO po namestitvi"
-!define MUI_WELCOMEPAGE_TEXT "Dobrodošli v namestitvenem programu aplikacije UHO v3.0.0$\r$\nPo namestitvi bo aplikacija na voljo v meniju Start in na namizju."
+!define MUI_WELCOMEPAGE_TEXT "Dobrodošli v namestitvenem programu aplikacije UHO v3.1.0$\r$\nPo namestitvi bo aplikacija na voljo v meniju Start in na namizju."
 
 Function LaunchApp
 	;Exec '"$INSTDIR\UHO_Windows.exe"'
@@ -52,9 +52,10 @@ Section "Install"
 	File "melfilters.bin"
 	File "marblenet2.onnx"
 	File "nlp_tc_pc.int8.onnx"
+	File "sf21.int8.shrink.onnx"
 	File "libopenblas.dll"
 	File "onnxruntime.dll"
-	File "portaudio_x64.dll"
+	File "portaudio.dll"
 	File "msvcp140.dll"
 	File "msvcp140_1.dll"
 	File "msvcp140_2.dll"
@@ -82,24 +83,25 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-	Delete "$INSTDIR\UHO_Windows.exe"
-	Delete "$INSTDIR\sloberta_vocab.txt"
-	Delete "$INSTDIR\tokens.txt"
-	Delete "$INSTDIR\v2.onnx"
-	Delete "$INSTDIR\melfilters.bin"
-	Delete "$INSTDIR\marblenet2.onnx"
-	Delete "$INSTDIR\nlp_tc_pc.int8.onnx"
-	Delete "$INSTDIR\libopenblas.dll"
-	Delete "$INSTDIR\onnxruntime.dll"
-	Delete "$INSTDIR\portaudio_x64.dll"
-	Delete "$INSTDIR\msvcp140.dll"
-	Delete "$INSTDIR\msvcp140_1.dll"
-	Delete "$INSTDIR\msvcp140_2.dll"
-	Delete "$INSTDIR\vcomp140.dll"
-	Delete "$INSTDIR\vcruntime140.dll"
-	Delete "$INSTDIR\vcruntime140_1.dll"
-	Delete "$INSTDIR\uninstall.exe"
-	RMDir "$INSTDIR"
+;	Delete "$INSTDIR\UHO_Windows.exe"
+;	Delete "$INSTDIR\sloberta_vocab.txt"
+;	Delete "$INSTDIR\tokens.txt"
+;	Delete "$INSTDIR\v2.onnx"
+;	Delete "$INSTDIR\melfilters.bin"
+;	Delete "$INSTDIR\marblenet2.onnx"
+;	Delete "$INSTDIR\nlp_tc_pc.int8.onnx"
+;	Delete "$INSTDIR\sf21.int8.shrink.onnx"
+;	Delete "$INSTDIR\libopenblas.dll"
+;	Delete "$INSTDIR\onnxruntime.dll"
+;	Delete "$INSTDIR\portaudio.dll"
+;	Delete "$INSTDIR\msvcp140.dll"
+;	Delete "$INSTDIR\msvcp140_1.dll"
+;	Delete "$INSTDIR\msvcp140_2.dll"
+;	Delete "$INSTDIR\vcomp140.dll"
+;	Delete "$INSTDIR\vcruntime140.dll"
+;	Delete "$INSTDIR\vcruntime140_1.dll"
+;	Delete "$INSTDIR\uninstall.exe"
+	RMDir /r "$INSTDIR"
 	
 	Delete "$SMPROGRAMS\UHO\UHO.lnk"
     RMDir "$SMPROGRAMS\UHO"

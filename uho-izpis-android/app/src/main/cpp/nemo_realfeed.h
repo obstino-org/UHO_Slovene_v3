@@ -165,7 +165,7 @@ public:
             //wcout << "fullsize: " << tmpFull.timestamps.size() << "; lastsize: " << tmpLast.timestamps.size() << endl;
             shift++;
         }
-        wprintf(L"optimalShift = %i, optimalDTW = %.2f\n", optimalShift, optimalDTW);
+        // wprintf(L"optimalShift = %i, optimalDTW = %.2f\n", optimalShift, optimalDTW);
         //__android_log_print(ANDROID_LOG_INFO, "UHO3", "optimalShift = %i, optimalDTW = %.2f\n", optimalShift, optimalDTW);
 
         // erase last "optimalShift" entries
@@ -190,6 +190,7 @@ public:
                 continue;
             }
 
+            auto timer0 = chrono::high_resolution_clock::now();
             vector<float> audioChunk = stream->getNextAudioChunk(captureStepSeconds);
 
 
@@ -343,11 +344,13 @@ public:
                 else break;
             }
 
+            bool removeLast = false;
             // If last word is cut in-between speech (last silence time is low), remove it
             if(removeUnfinishedWord && modelOut.lastSilenceTime < (0.1f + audioPaddingTime) && !wlMod.words.empty()) {
                 __android_log_print(ANDROID_LOG_INFO, "UHO2", "IT HAPPENED");
-                wlMod.words.pop_back();
-                wlMod.timestamps.pop_back();
+                removeLast = true;
+                //wlMod.words.pop_back();
+                //wlMod.timestamps.pop_back();
             }
 
             wlFullText = align(wlFullText, wlMod);
@@ -358,21 +361,29 @@ public:
             //    wcout << "CONTINUING, as lastSilenceTime is " << modelOut.lastSilenceTime << endl;
             //    continue;
             //}
-            
-            if (modelOut.lastSilenceTime > (2.0f + captureStepSeconds)) {
-                continue;
-            }
 
             // ##################  SPEAKER CHANGE DETECTION ####################
             detectSpeakerChange(normFullAudio, audioChunk, spkChgTimestamps, wlFullText);
             // #################################################################
+            if(removeLast && !wlFullText.words.empty()) {
+                wlFullText.words.pop_back();
+                wlFullText.timestamps.pop_back();
+            }
+
+            if (modelOut.lastSilenceTime > (2.0f + captureStepSeconds)) {
+                continue;   // consider sleep 10ms?
+            }
+
+            auto timer1 = chrono::high_resolution_clock::now();
+            float elapsedSeconds = 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(timer1 - timer0).count();
+            stream->setTimeASR(elapsedSeconds);
 
             fTextCallback(wlFullText.toString2(enduringSilenceCount));
 		}
 
-		wprintf(L"Out of loop!\n");
+		// wprintf(L"Out of loop!\n");
 		looperThread.detach();
-		wprintf(L"Detached looperThread\n");
+		// wprintf(L"Detached looperThread\n");
 	}
 
     void detectSpeakerChange(vector<float> &normFullAudio, vector<float> &audioChunk, vector<float> &spkChgTimestamps, NeMoInference::WordLevelOutput& wlFullText) {

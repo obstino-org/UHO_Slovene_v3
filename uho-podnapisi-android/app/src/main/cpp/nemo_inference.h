@@ -289,7 +289,7 @@ public:
         auto t0 = chrono::high_resolution_clock::now();
         auto outputTensors = model->Run(Ort::RunOptions{ nullptr }, inputNames, inputTensors.data(), inputTensors.size(), outputNames, 1);
         auto t1 = chrono::high_resolution_clock::now();
-        wcout << (double)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count() / 1000.0 << endl;
+        // wcout << (double)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count() / 1000.0 << endl;
 
         float* logProbs = outputTensors.front().GetTensorMutableData<float>();
         Ort::TensorTypeAndShapeInfo outTypeShapeInfo = outputTensors.front().GetTensorTypeAndShapeInfo();

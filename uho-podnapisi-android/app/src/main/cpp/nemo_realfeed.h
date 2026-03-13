@@ -49,7 +49,7 @@ public:
     NeMoSortformer sortformer;
 
     //NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), vad(manager) {
-    NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), nemoVad(manager, "marblenet2.onnx", 5.0f), sortformer(manager, "sf21.int8.shrink.onnx", 9.92f) {
+    NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), nemoVad(manager, "marblenet2.onnx", 5.0f), sortformer(manager, "sf21.int8.shrink.onnx", 4.96f) { //9.92f) {
         /*
         __android_log_print(ANDROID_LOG_INFO, "UHO1", "reading wave asset");
         vector<float> audio = readWaveAsset(manager, "test2.wav");
@@ -199,7 +199,11 @@ public:
         NeMoInference::WordLevelOutput wlFullText;
         vector<float> spkChgTimestamps;
 
+        fTextCallback(L"");
+
         while (stopLooperThread == false) {
+            auto timer0 = chrono::high_resolution_clock::now();
+
             if(resetAudioText) {
                 fullAudio = vector<float>(initialFullAudioLength, 0.0f);
                 wlFullText = NeMoInference::WordLevelOutput();
@@ -333,11 +337,13 @@ public:
                 else break;
             }
 
+            bool removeLast = false;
             // If last word is cut in-between speech (last silence time is low), remove it
             if(removeUnfinishedWord && modelOut.lastSilenceTime < (0.1f + audioPaddingTime) && !wlMod.words.empty()) {
                 __android_log_print(ANDROID_LOG_INFO, "UHO2", "IT HAPPENED");
-                wlMod.words.pop_back();
-                wlMod.timestamps.pop_back();
+                removeLast = true;
+                //wlMod.words.pop_back();
+                //wlMod.timestamps.pop_back();
             }
 
             wlFullText = align(wlFullText, wlMod);
@@ -348,21 +354,31 @@ public:
             //    wcout << "CONTINUING, as lastSilenceTime is " << modelOut.lastSilenceTime << endl;
             //    continue;
             //}
-            
-            if (modelOut.lastSilenceTime > (2.0f + captureStepSeconds))
-                continue;
 
             // ##################  SPEAKER CHANGE DETECTION ####################
             detectSpeakerChange(normFullAudio, audioChunk, spkChgTimestamps, wlFullText);
             // #################################################################
+            if(removeLast && !wlFullText.words.empty()) {
+                wlFullText.words.pop_back();
+                wlFullText.timestamps.pop_back();
+            }
+
+            if (modelOut.lastSilenceTime > (2.0f + captureStepSeconds))
+                continue;
+
+            auto timer1 = chrono::high_resolution_clock::now();
+            float elapsedSeconds = 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(timer1 - timer0).count();
+            stream->setTimeASR(elapsedSeconds);
 
             fTextCallback(wlFullText.toString());
             //fTextCallback(wlFullText.toString2(enduringSilenceCount));
 		}
 
-		wprintf(L"Out of loop!\n");
+        fTextCallback(L"");
+
+		// wprintf(L"Out of loop!\n");
 		looperThread.detach();
-		wprintf(L"Detached looperThread\n");
+		// wprintf(L"Detached looperThread\n");
 	}
 
     void detectSpeakerChange(vector<float> &normFullAudio, vector<float> &audioChunk, vector<float> &spkChgTimestamps, NeMoInference::WordLevelOutput& wlFullText) {

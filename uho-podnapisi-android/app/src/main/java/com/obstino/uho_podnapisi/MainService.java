@@ -7,9 +7,12 @@ import static android.app.Activity.RESULT_CANCELED;
 import static android.app.Activity.RESULT_OK;
 import static com.obstino.uho_podnapisi.App.CHANNEL_ID;
 
+import static java.lang.Math.ceil;
+
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -46,13 +49,17 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.RemoteViews;
 import android.widget.TextView;
 import android.graphics.Typeface;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+//import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -99,10 +106,11 @@ public class MainService extends AccessibilityService {
         @Override
         public void onReceive(Context context, Intent intent) {
             int msg = intent.getIntExtra("msg", -1);
-            parseMessage(msg, intent);
+            Log.i("UHO2", "[MainService.MyBroadcastReceiver] msg = " + msg);
+            parseMessage(msg, context, intent);
         }
 
-        public void parseMessage(int msg, Intent intent) {
+        public void parseMessage(int msg, Context context, Intent intent) {
             switch(msg) {
                 case MainActivity.MSG_CAN_INITSTART:
                     // This executes upon Start button press
@@ -130,6 +138,9 @@ public class MainService extends AccessibilityService {
 
                 case MainActivity.MSG_STARTSTOP:
                     Log.i("UHO2", "Service inside MSG_STARTSTOP");
+
+                    onNewTextReset();
+
                     if (handlerQueueCount > 0) {
                         // signalize that it's currently still in stopped state
                         Log.i("UHO2", "Service sending MSG_STOPPED");
@@ -139,6 +150,7 @@ public class MainService extends AccessibilityService {
 
                     Log.i("UHO2", "Service 11111");
                     if (mainThreadRunning()) {
+                        Log.i("UHO2", "[MainService:MyBroadcastReceiver:parseMessage] setting mainThreadStopSignal to true");
                         mainThreadStopSignal = true;
                         break;
                     }
@@ -159,9 +171,9 @@ public class MainService extends AccessibilityService {
                     // startForeground with media projection type can be called only *after* user approved MP permission
                     // (otherwise we get an exception)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                        startForeground(1, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                        startForeground(1, buildNotification(false), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
                     else
-                        startForeground(1, buildNotification());
+                        startForeground(1, buildNotification(false));
 
                     handlerQueueCount++;
                     mHandler.postDelayed(new Runnable() {
@@ -180,6 +192,10 @@ public class MainService extends AccessibilityService {
                         }
                     }, 1000);
                     break;
+                case MainActivity.MSG_FORCESTOP:
+                    Log.i("UHO2", "Calling disableSelf from MainService upon user request");
+                    disableSelf();
+                    break;
             }
         }
     }
@@ -189,6 +205,35 @@ public class MainService extends AccessibilityService {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if(intent == null)
             return START_NOT_STICKY;
+
+        if(intent.getAction() != null && "ACTION_STARTSTOP".equals(intent.getAction())) {
+            Log.i("UHO2", "ACTION_STARTSTOP");
+
+            if(!isSpeechRecognitionActive()) {
+                Log.i("UHO2", "ASR is *not* active. Launching ACTION_SHOW_AND_START in MainActivity");
+                mHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        Intent mainActivityIntent = new Intent(getApplicationContext(), MainActivity.class);
+                        mainActivityIntent.setAction("ACTION_SHOW_AND_START");
+                        // these flags assure that onNewIntent will always be executed in MainActivity
+                        mainActivityIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        mainActivityIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        mainActivityIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        getApplicationContext().startActivity(mainActivityIntent);
+
+                        //Intent broadcastIntent = new Intent(MainService.BROADCAST_EVENT_NAME);
+                        //broadcastIntent.putExtra("msg", MainActivity.MSG_STARTSTOP);
+                        //sendBroadcast(broadcastIntent);
+                    }
+                }, 500);
+            } else {
+                Log.i("UHO2", "[MainService:onStartCommand] ASR *is* active, sending MSG_STARTSTOP to service");
+                Intent broadcastIntent = new Intent(MainService.BROADCAST_EVENT_NAME);
+                broadcastIntent.putExtra("msg", MainActivity.MSG_STARTSTOP);
+                LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(broadcastIntent);
+            }
+        }
 
         /*
         if(textViewTouchListener == null)
@@ -286,15 +331,46 @@ public class MainService extends AccessibilityService {
         return START_STICKY;
     }
 
-    Notification buildNotification() {
+    Notification buildNotification(boolean currentlyStopped) {
         Intent notificationIntent = new Intent(this, MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, notificationIntent, PendingIntent.FLAG_MUTABLE);
 
+        Intent startStopIntent;
+        PendingIntent pendingIntentStartStop;
+        String buttonText;
+
+        if(!currentlyStopped) {
+            buttonText = "Ustavi";
+            startStopIntent = new Intent(this, MainService.class);
+            startStopIntent.setAction("ACTION_STARTSTOP");
+            pendingIntentStartStop = PendingIntent.getService(this, 0, startStopIntent, PendingIntent.FLAG_MUTABLE);
+        } else {    // (currentlyStopped = false)
+            buttonText = "Zaženi";
+            // Instructs MainActivity to show mediaprojection permissions dialog
+            // ** note: if notification panel is right in front of MainActivity, activity will be brought to focus, but may not receive ACTION.
+            //   (TODO handle this edge case)
+            Log.i("UHO2", "[MainService:buildNotification] else statement");
+            startStopIntent = new Intent(this, MainActivity.class);
+            startStopIntent.setAction("ACTION_SHOW_AND_START");
+            startStopIntent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            pendingIntentStartStop = PendingIntent.getActivity(this, 0, startStopIntent, PendingIntent.FLAG_MUTABLE);
+        }
+
+        RemoteViews remoteView = new RemoteViews(getPackageName(), R.layout.notification_layout);
+        remoteView.setTextViewText(R.id.button_notification, buttonText);
+        remoteView.setOnClickPendingIntent(R.id.button_notification, pendingIntentStartStop);
+
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentInfo("UHO storitev")
-                .setContentText("UHO")
+                //.setContentText("UHO")
                 .setSmallIcon(R.drawable.ikona)
                 .setContentIntent(pendingIntent)
+                //.addAction(buttonAction)
+                .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(remoteView)
+                .setCustomBigContentView(remoteView)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSilent(true)
                 .build();
 
         return notification;
@@ -353,16 +429,34 @@ public class MainService extends AccessibilityService {
         super.onDestroy();
     }*/
 
+    boolean isSpeechRecognitionActive() {
+        if (handlerQueueCount > 0)
+            return true;    // infact it's in MainActivity.MSG_WAITSTART state (start-in-progress state)
+        else if (mainThreadRunning())
+            return true;    // it's 100% in MainActivity.MSG_STARTED state
+        else
+            return false;   // it's 100% in MainActivity.MSG_STOPPED state
+    }
+
     void sendMainActivityBroadcastMessage(int m) {
         Intent intent = new Intent(MainActivity.BROADCAST_EVENT_NAME);
         intent.putExtra("msg", m);
+        intent.setPackage(getPackageName());
         LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(intent);
+
+        NotificationManager notificationManager = (NotificationManager)serviceInstance.getSystemService(Context.NOTIFICATION_SERVICE);
+        if(m == MainActivity.MSG_STOPPED) {
+            notificationManager.notify(1, buildNotification(true));
+        } else if(m == MainActivity.MSG_STARTED) {
+            notificationManager.notify(1, buildNotification(false));
+        }
     }
 
     /*void sendPrintoutBroadcastMessage(String message) {
         Intent intent = new Intent(PrintoutActivity.BROADCAST_EVENT_NAME);
         intent.putExtra("newText", message);
-        LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(intent);
+        //LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(intent);
+        sendBroadcast(intent);
     }*/
 
     // dp/sp/px conversion by https://stackoverflow.com/questions/29664993/how-to-convert-dp-px-sp-among-each-other-especially-dp-and-sp
@@ -1087,6 +1181,8 @@ public class MainService extends AccessibilityService {
                 nativeAddNewAudio(addBuff);
 
                 String nativeFullText = nativeGetNewText();
+                onNewText(nativeFullText);
+                nativeFullText = incFullText;
 
                 /*if(PrintoutActivity.active) {
                     // if printout activity is opened, display text only there
@@ -1127,6 +1223,7 @@ public class MainService extends AccessibilityService {
                     firstTimeDiff = true;
                     showCaptions(true);
                 }*/
+
                 if(timeDiff >= 10.0) {
                     truncFullText = "";
                     truncIndex = nativeFullText.length();
@@ -1205,6 +1302,66 @@ public class MainService extends AccessibilityService {
         }
     };
 
+    void onNewText(String text) {
+        long systemTimeCurr = System.nanoTime();
+        double elapsedSeconds = (double)(systemTimeCurr - systemTimePrev)/1.0e9;
+        systemTimePrev = systemTimeCurr;
+
+        //Log.i("UHO1", "parseNewText");
+        onNewTextHandler(text, (float)elapsedSeconds);
+    }
+
+    int newLen = 0;
+    int prevLen = 0;
+    int endIndex = 0;
+    long systemTimePrev = System.nanoTime();
+    String incFullText = "";
+
+    void onNewTextReset() {
+        newLen = 0;
+        prevLen = 0;
+        endIndex = 0;
+        systemTimePrev = System.nanoTime();
+        incFullText = "";
+    }
+
+    void onNewTextHandler(String fullText, float timeElapsedSeconds) {
+        int minLettersPerSecond = 10;	// config
+        int maxLettersPerSecond = 100;	// config
+        float normalSecondsPerUpdate = nativeGetTimeASR(); //0.6f;	// config
+        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
+        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
+
+        newLen = fullText.length();
+        if (newLen <= prevLen) {
+            prevLen = newLen;
+            endIndex = newLen;
+        }
+
+        float lettersPerSec;
+        if (newLen == prevLen) {
+            lettersPerSec = minSecondsPerLetter;
+        }
+        else {
+            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
+            secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            lettersPerSec = 1.0f / secondsPerLetter;
+        }
+        //wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
+
+        int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
+        //wprintf(L"letterIncrement = %i\n", letterIncrement);
+
+        endIndex += letterIncrement;
+        if (endIndex >= newLen) {
+            endIndex = newLen;
+            prevLen = newLen;
+        }
+
+        int tmp = Math.clamp(endIndex, 0, (int)fullText.length());
+        incFullText = fullText.substring(0, tmp);
+    }
+
     public boolean isTablet(Context context) {  // suggested by GPT
         return (context.getResources().getConfiguration().screenLayout
                 & Configuration.SCREENLAYOUT_SIZE_MASK)
@@ -1220,6 +1377,8 @@ public class MainService extends AccessibilityService {
     public void onInterrupt() {
 
     }
+
+    int numRemoveLast = 0;
 
     // Runnable that truncates full captions' text to 2 lines and updates the textView
     public class MyRunnable implements Runnable {
@@ -1278,4 +1437,5 @@ public class MainService extends AccessibilityService {
     public native void nativeAddNewAudio(float[] audio);
     public native String nativeGetNewText();
     public native void nativeResetText();
+    public native float nativeGetTimeASR();
 }

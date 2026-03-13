@@ -265,7 +265,7 @@ public:
             int n;
             f >> s >> n;
             toks.push_back(s);
-            wcout << s << ", " << n << endl;
+            // wcout << s << ", " << n << endl;
         }*/
 
         return toks;
@@ -289,7 +289,7 @@ public:
         auto t0 = chrono::high_resolution_clock::now();
         auto outputTensors = model->Run(Ort::RunOptions{ nullptr }, inputNames, inputTensors.data(), inputTensors.size(), outputNames, 1);
         auto t1 = chrono::high_resolution_clock::now();
-        wcout << (double)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count() / 1000.0 << endl;
+        // wcout << (double)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count() / 1000.0 << endl;
 
         float* logProbs = outputTensors.front().GetTensorMutableData<float>();
         Ort::TensorTypeAndShapeInfo outTypeShapeInfo = outputTensors.front().GetTensorTypeAndShapeInfo();
@@ -463,8 +463,8 @@ public:
         // Code for debugging
         if (out.timestamps.size() != out.words.size())
         {
-            wprintf(L"!!! %i timestamps, %i words !!! (printing...)", out.timestamps.size(), out.words.size());
-            wcout << out.toString() << endl << out.toStringTimestamps() << endl;
+            // wprintf(L"!!! %i timestamps, %i words !!! (printing...)", out.timestamps.size(), out.words.size());
+            // wcout << out.toString() << endl << out.toStringTimestamps() << endl;
             for (int i = 0; i < tokenInfo.uniqueOutTokens.size(); i++)
                 wprintf(L"%s (tok=%i, time=%.2f)\n", this->toks[tokenInfo.uniqueOutTokens[i]].c_str(), tokenInfo.uniqueOutTokens[i], tokenInfo.uniqueTokTimestamps[i]);
 

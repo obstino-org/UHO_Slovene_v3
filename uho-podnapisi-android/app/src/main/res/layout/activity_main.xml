@@ -6,7 +6,9 @@
     android:layout_height="match_parent"
     android:fitsSystemWindows="true"
     android:background="@color/icon"
-    tools:context=".MainActivity">
+    tools:context=".MainActivity"
+    android:id="@+id/main_view"
+    >
 
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
@@ -74,12 +76,21 @@
         android:scaleType="fitCenter"
         android:contentDescription="Logotip aplikacije"
         android:src="@drawable/ikona"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toBottomOf="@id/main_coord_view"
         app:layout_constraintLeft_toLeftOf="parent"
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/button_settings"
         android:fitsSystemWindows="true"
         />
+
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
+        android:id="@+id/main_coord_view"
+        app:layout_constraintBottom_toTopOf="@id/button_donate"
+        app:layout_constraintLeft_toLeftOf="parent"
+        app:layout_constraintRight_toRightOf="parent"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+    </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
     <TextView
         android:id="@+id/textview_privacy"

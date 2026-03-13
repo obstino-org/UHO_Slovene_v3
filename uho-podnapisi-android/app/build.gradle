@@ -27,8 +27,8 @@ android {
         applicationId 'com.obstino.uho_podnapisi'
         minSdk 29
         targetSdk 36
-        versionCode 6
-        versionName "3.0.0"
+        versionCode 7
+        versionName "3.1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
@@ -77,7 +77,7 @@ android {
 dependencies {
 
     implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'com.google.android.material:material:1.9.0'
+    implementation 'com.google.android.material:material:1.9.0' // before upgrading, verify MainActivity snackbar functionality
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'androidx.activity:activity:1.9.3'
     implementation 'com.google.android.play:review:2.0.2'

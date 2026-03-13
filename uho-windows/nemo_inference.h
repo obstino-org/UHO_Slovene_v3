@@ -209,7 +209,8 @@ public:
             model = make_unique<Ort::Session>(Ort::Session(env, modelPath.c_str(), options));
         }
         catch (Ort::Exception& e) {
-            cout << e.what();
+            //wcout << e.what();
+            wprintf(L"%hs\n", e.what());
         }
     }
 

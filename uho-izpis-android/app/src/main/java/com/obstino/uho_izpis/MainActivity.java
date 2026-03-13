@@ -5,6 +5,8 @@ package com.obstino.uho_izpis;
 
 import static android.text.Html.FROM_HTML_MODE_COMPACT;
 
+import static java.lang.Math.ceil;
+
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import androidx.activity.result.ActivityResult;
@@ -200,11 +202,61 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onNewText(String text) {
-                parseNewText(text, getSpeechColor());
+                long systemTimeCurr = System.nanoTime();
+                double elapsedSeconds = (double)(systemTimeCurr - systemTimePrev)/1.0e9;
+                systemTimePrev = systemTimeCurr;
+
+                onNewTextHandler(text, (float)elapsedSeconds);
+                //incFullText = text;
+                parseNewText(incFullText, getSpeechColor());
+                Log.i("UHO1", "parseNewText");
             }
         });
 
         showEnableMicrophone(false);
+    }
+
+    int newLen = 0;
+    int prevLen = 0;
+    int endIndex = 0;
+    long systemTimePrev = System.nanoTime();
+    String incFullText;
+
+    void onNewTextHandler(String fullText, float timeElapsedSeconds) {
+        int minLettersPerSecond = 10;	// config
+        int maxLettersPerSecond = 100;	// config
+        float normalSecondsPerUpdate = viewModel.nativeGetTimeASR(); //0.6f;	// config
+        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
+        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
+
+        newLen = fullText.length();
+        if (newLen <= prevLen) {
+            prevLen = newLen;
+            endIndex = newLen;
+        }
+
+        float lettersPerSec;
+        if (newLen == prevLen) {
+            lettersPerSec = minSecondsPerLetter;
+        }
+        else {
+            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
+            secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            lettersPerSec = 1.0f / secondsPerLetter;
+        }
+        //wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
+
+        int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
+        //wprintf(L"letterIncrement = %i\n", letterIncrement);
+
+        endIndex += letterIncrement;
+        if (endIndex >= newLen) {
+            endIndex = newLen;
+            prevLen = newLen;
+        }
+
+        int tmp = Math.clamp(endIndex, 0, (int)fullText.length());
+        incFullText = fullText.substring(0, tmp);
     }
 
     boolean darkModeEnabled = false;

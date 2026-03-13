@@ -37,6 +37,7 @@ import android.text.Html;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.util.Log;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
 
@@ -46,6 +47,7 @@ import android.widget.Toast;
 
 import com.google.android.gms.tasks.OnCompleteListener;
 import com.google.android.gms.tasks.Task;
+import com.google.android.material.snackbar.Snackbar;
 import com.google.android.play.core.review.ReviewException;
 import com.google.android.play.core.review.ReviewInfo;
 import com.google.android.play.core.review.ReviewManager;
@@ -72,6 +74,10 @@ public class MainActivity extends AppCompatActivity {
     final int REQUEST_PERMISSION_MICROPHONE = 100;
     final int REQUEST_PERMISSION_PROJECTION = 200;
     final int REQUEST_PERMISSION_ACCESSIBILITY = 300;
+    final int REQUEST_PERMISSION_NOTIFICATIONS = 400;
+
+    static final int REQUEST_CODE_SETTINGS = 400;
+    static final int RESULT_EXIT = RESULT_FIRST_USER;
 
     static final String BROADCAST_EVENT_NAME = "MainActivityBroadcast";
     static final int MSG_STARTSTOP = 0;
@@ -86,11 +92,13 @@ public class MainActivity extends AppCompatActivity {
     static final int MSG_CANT_INITSTART = 9;   // not in use
     static final int MSG_CAN_INITSTOP = 10;
     static final int MSG_FINISHED = 11;
+    static final int MSG_FORCESTOP = 12;    // completely shutdown the accessibility service
 
     MediaProjectionManager mediaProjectionManager;
 
     Button buttonStart;
     SharedPreferences prefs;
+    MyBroadcastReceiver myBroadcastReceiver = new MyBroadcastReceiver();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -106,9 +114,6 @@ public class MainActivity extends AppCompatActivity {
 
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
 
-        LocalBroadcastManager.getInstance(this).registerReceiver(myBroadcastReceiver,
-                new IntentFilter(MainActivity.BROADCAST_EVENT_NAME));
-
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
@@ -118,11 +123,7 @@ public class MainActivity extends AppCompatActivity {
         buttonStart.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
-                    myBroadcastReceiver.parseMessage(MSG_CAN_INITSTART);
-                else
-                    sendBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
-
+                onStartButtonPressed();
             }
         });
 
@@ -140,7 +141,7 @@ public class MainActivity extends AppCompatActivity {
                 else
                     sendBroadcastMessage(MSG_CAN_OPENSETTINGS);*/
                 Intent activityIntent = new Intent(MainActivity.this, SettingsActivity.class);
-                startActivity(activityIntent);
+                startActivityForResult(activityIntent, REQUEST_CODE_SETTINGS);
             }
         });
 
@@ -165,6 +166,16 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        notificationPermissionDialog();
+
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onResume() { // called after onCreate and also whenever activity resumed
+        super.onResume();
+
+        // code which basically updates Start/Stop button text
         if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             myBroadcastReceiver.parseMessage(MSG_STOPPED);
         else
@@ -172,9 +183,91 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    void notificationPermissionDialog() {
+        //if(0==0)
+        //    return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                /*
+                AlertDialog.Builder builder = new AlertDialog.Builder(this);
+                builder.setTitle("Prikaz gumba Zaženi/Ustavi");
+                builder.setMessage("Želite gumb Zaženi/Ustavi v oknu z obvestili za hiter dostop do aplikacije? (priporočljivo DA)");
+                builder.setPositiveButton("DA", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int id) {
+                    }
+                });
+                builder.setNeutralButton("Morda kasneje", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int id) {
+
+                    }
+                });
+
+                // Create the AlertDialog.
+                AlertDialog dialog = builder.create();*/
+
+                Snackbar mySnackbar = Snackbar.make(
+                        findViewById(R.id.main_coord_view),
+                        "Želite gumb Zaženi/Ustavi v oknu z obvestili?",
+                        Snackbar.LENGTH_INDEFINITE);
+                mySnackbar.setAction("DA", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_PERMISSION_NOTIFICATIONS);
+                    }
+                });
+                mySnackbar.show();
+            }
+        }
+    }
+
+    void handleIntent(Intent intent) {
+        if(intent == null || intent.getAction() == null)
+            return;
+
+        if("ACTION_SHOW_AND_START".equals(intent.getAction())) {
+            Log.i("UHO1", "[MainActivity:handleIntent] ACTION_SHOW_AND_START. Calling onStartButtonPressed");
+            mHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    onStartButtonPressed();
+                }}, 500);
+        } else {
+            Log.i("UHO1", "[MainActivity:handleIntent] End of handleIntent");
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        LocalBroadcastManager.getInstance(this).registerReceiver(myBroadcastReceiver,
+                new IntentFilter(MainActivity.BROADCAST_EVENT_NAME));
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        try {
+        LocalBroadcastManager.getInstance(this).unregisterReceiver(myBroadcastReceiver);
+        } catch (IllegalArgumentException e) {
+            Log.i("UHO1", "[MainActivity] unregisterReceiver exception");
+        }
+    }
+
+    void onStartButtonPressed() {
+        if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+            myBroadcastReceiver.parseMessage(MSG_CAN_INITSTART);
+        else
+            sendBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
-        LocalBroadcastManager.getInstance(this).unregisterReceiver(myBroadcastReceiver);
     }
 
     /*
@@ -227,7 +320,7 @@ public class MainActivity extends AppCompatActivity {
         dlgAlert.create().show();
     }
 
-    void sendBroadcastMessage(int msg) {
+    public void sendBroadcastMessage(int msg) {
         if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             return;
 
@@ -236,10 +329,9 @@ public class MainActivity extends AppCompatActivity {
         //startForegroundService(serviceIntent);
         Intent intent = new Intent(MainService.BROADCAST_EVENT_NAME);
         intent.putExtra("msg", msg);
+        //intent.setPackage(getPackageName());
         LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
     }
-
-    MyBroadcastReceiver myBroadcastReceiver = new MyBroadcastReceiver();
 
     public class MyBroadcastReceiver extends BroadcastReceiver {
         final String stringStart = "Zaženi";
@@ -394,6 +486,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if(requestCode == REQUEST_CODE_SETTINGS && resultCode == RESULT_EXIT) {
+            finishAndRemoveTask();  //finish();
+            return;
+        }
+
         helperOnRequestPermissionsResult(requestCode);
     }
 
@@ -575,6 +673,7 @@ public class MainActivity extends AppCompatActivity {
         serviceIntent.putExtra("msg", MSG_STARTSTOP);
         serviceIntent.putExtra("code", resultCode);
         serviceIntent.putExtra("data", resultData);
+        serviceIntent.setPackage(getPackageName());
         LocalBroadcastManager.getInstance(this).sendBroadcast(serviceIntent);
         //startForegroundService(serviceIntent);
         Log.i("UHO1", "Zagnal foreground service");

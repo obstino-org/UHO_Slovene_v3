@@ -97,33 +97,67 @@ wstring truncFullText = fullText; //L"";
 int fullTextCutIndex = 0;
 
 auto lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
+wstring incFullText;
 
-wstring correctWstringMapping(wstring& in)
-{
-	std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
-	string utf8 = "";
-	for (wchar_t c : in)
-		utf8 += (char)c;
-	wstring out = converter.from_bytes(utf8);
+void fullTextUpdater(std::stop_token stop_token) {
+	int newLen = 0;
+	int prevLen = 0;
+	int endIndex = 0;
 
-	map<wstring, wstring> decodeMappings = {
-		{L"Äį", L"č"},
-		{L"Äĩ", L"ć"},
-		{L"ÄĮ", L"Č"},
-		{L"ÄĨ", L"Ć"},
-		{L"Å¡", L"š"},
-		{L"Åł", L"Š"},
-		{L"Å¾", L"ž"},
-		{L"Å½", L"Ž"},
-		{L"Äĳ", L"đ"},
-		{L"ÄĲ", L"Đ"},
-		{L"Ġ", L" "}
-	};
+	int minLettersPerSecond = 10;	// config
+	int maxLettersPerSecond = 100;	// config
+	float normalSecondsPerUpdate = 0.5f;	// config
+	float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
+	float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
-	for (auto m : decodeMappings)
-		out = std::regex_replace(out, std::wregex(m.first), m.second);
+	while (!stop_token.stop_requested()) {
+		textLock.lock();
+		newLen = fullText.length();
+		textLock.unlock();
+		
+		if (newLen <= prevLen) {
+			prevLen = newLen;
+			endIndex = newLen;
+		}
 
-	return out;
+		float lettersPerSec;
+		if (newLen == prevLen) {
+			lettersPerSec = minSecondsPerLetter;
+		}
+		else {
+			float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
+			secondsPerLetter = std::min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+			lettersPerSec = 1.0f / secondsPerLetter;
+		}
+		//wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
+
+		auto t0 = chrono::high_resolution_clock::now();
+		std::this_thread::sleep_for(std::chrono::milliseconds(80));
+		auto t1 = chrono::high_resolution_clock::now();
+
+		float elapsedSec = 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count();
+		int letterIncrement = (int)ceil(elapsedSec * lettersPerSec);
+		//wprintf(L"letterIncrement = %i\n", letterIncrement);
+
+		endIndex += letterIncrement;
+		if (endIndex >= newLen) {
+			endIndex = newLen;
+			prevLen = newLen;
+		}
+
+		textLock.lock();
+		int tmp = std::clamp(endIndex, 0, (int)fullText.length());
+		incFullText = fullText.substr(0, tmp);
+		textLock.unlock();
+	}
+}
+
+void updateFullText(wstring newFullText) {
+	textLock.lock();
+	wstring prevFullText = fullText;
+	fullText = newFullText;
+	lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
+	textLock.unlock();
 }
 
 void newTextCallback(wstring newFullText)
@@ -149,14 +183,31 @@ void newTextCallback(wstring newFullText)
 	auto t1 = std::chrono::high_resolution_clock::now();
 	wprintf(L"punctuateAndCapitalize time = %lld [ms]\n", chrono::duration_cast<chrono::milliseconds>(t1 - t0).count());
 
-	textLock.lock();
+	// newFullText contains updated text
+	wstring prevFullText = fullText;
+	int prevFullTextLen = prevFullText.length();
+	int newFullTextLen = newFullText.length();
+	//int msDelay = 0;
+
+	updateFullText(newFullText);
+	/*
+	if (newFullTextLen <= prevFullTextLen) {
+		updateFullText(newFullText);
+		return;
+	}
+
+	int maxTotalDelayMs = std::min(500, (int)(1000.0 * g_NeMoRealFeed->captureStepSeconds));
+	int delayMs = maxTotalDelayMs / (newFullTextLen - prevFullTextLen);
+	for (int len = prevFullTextLen; len <= newFullTextLen; len++) {
+		wstring incrementalFullText = newFullText.substr(0, len);
+		updateFullText(incrementalFullText);
+		std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+	}*/
+
+	/*textLock.lock();
 	fullText = newFullText;
-	// TODO: make sure these three lines are functional
-	//if (fullText.length() && fullTextCutIndex < fullText.length())
-	//	truncFullText = fullText.substr(fullTextCutIndex);
-	//std::erase(truncFullText, L'*');
 	lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
-	textLock.unlock();
+	textLock.unlock();*/
 }
 
 bool g_bStarted = false;
@@ -174,7 +225,7 @@ void stopNeMo(HWND hWnd) {
 	g_NeMoRealFeed->NeMoStopFeed();
 	// wait for it to stop (TODO do some kindof timeout)
 	while (g_NeMoRealFeed->NeMoIsRunning())
-		Sleep(100);
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
 	SetWindowText(GetDlgItem(hWnd, IDC_BUTTON_STARTSTOP), L"START");
 	g_bStarted = false;
@@ -198,7 +249,7 @@ void startNeMo(HWND hWnd) {
 	g_bStarted = true;
 	// wait for it to start (TODO do some kindof timeout)
 	while (!g_NeMoRealFeed->NeMoIsRunning())
-		Sleep(100);
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
 	SetWindowText(GetDlgItem(hWnd, IDC_BUTTON_STARTSTOP), L"STOP");
 }
@@ -210,6 +261,7 @@ void mainWndLooper(HWND hWnd) {
 		mainQueueLock.lock();
 		if (!mainQueue.size()) {
 			mainQueueLock.unlock();
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
 			continue;
 		}
 		MainWndMsgs msg = mainQueue.front();
@@ -352,7 +404,7 @@ LRESULT CALLBACK mainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		if (g_NeMoRealFeed->NeMoIsRunning()) {
 			g_NeMoRealFeed->NeMoStopFeed();
 			while (g_NeMoRealFeed->NeMoIsRunning())
-				Sleep(100);
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
 		}*/
 		wcout << L"sending StopSelf\n";
 		mainQueueLock.lock();
@@ -401,12 +453,17 @@ void DebugWString(const std::wstring& ws) {
 
 LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+	static HBRUSH rectBrush;
+	static COLORREF captionsBackground = RGB(127, 127, 127);
+
 	switch (uMsg) {
 	case WM_DESTROY:
+		DeleteObject(rectBrush);
 		PostQuitMessage(0);
 		break;
 
 	case WM_CREATE:
+		rectBrush = CreateSolidBrush(captionsBackground);
 		SetTimer(hWnd, 0, 10, 0);	// set a 10ms timer (doesn't even have to be too accurate)
 		break;
 
@@ -414,8 +471,9 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		textLock.lock();
 		
 		auto time2 = std::chrono::system_clock::now().time_since_epoch();
-		if (std::chrono::duration_cast<chrono::seconds>(time2 - lastUpdateTime).count() >= 10 || !g_showCaptions) {
-			fullTextCutIndex = (int)fullText.length();
+		bool dontShowCaptions = std::chrono::duration_cast<chrono::seconds>(time2 - lastUpdateTime).count() >= 10 || !g_showCaptions;
+		if (dontShowCaptions) {
+			fullTextCutIndex = (int)incFullText.length();
 			truncFullText = L"";
 		}
 		/*
@@ -458,7 +516,7 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 
 		// <draw>
 		idc = SaveDC(hdc);
-		SetBkColor(hdcMem, RGB(127, 127, 127));
+		SetBkColor(hdcMem, captionsBackground);
 		SetTextColor(hdcMem, RGB(255, 255, 255));
 		
 		RECT rect;
@@ -466,6 +524,9 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		rect.left = 0;
 		rect.right = OVERLAY_WIDTH;
 		rect.bottom = OVERLAY_HEIGHT;
+
+		if(!dontShowCaptions)
+			FillRect(hdcMem, &rect, rectBrush);
 
 		SelectObject(hdcMem, font);
 		
@@ -512,8 +573,8 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 			tmpFullText = wstring(tmpFullText.begin() + lastNonAlphaCharPos, tmpFullText.end());
 		}
 		
-		if (fullTextCutIndex <= fullText.size()) {
-			truncFullText = wstring(fullText.begin() + fullTextCutIndex, fullText.end());
+		if (fullTextCutIndex <= incFullText.size()) {
+			truncFullText = wstring(incFullText.begin() + fullTextCutIndex, incFullText.end());
 		}
 
 		tmpFullText = truncFullText;
@@ -774,7 +835,7 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		// Make a copy of full text
 		wstring fullTextMod;
 		textLock.lock();
-		fullTextMod = fullText;
+		fullTextMod = incFullText;
 		textLock.unlock();
 
 		// Change * symbol to newline
@@ -923,6 +984,10 @@ int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 
 	thread thrOverlay = thread(overlayThread);
 	thread thrPrintout = thread(printoutThread);
+	jthread thrTextUpdater = jthread(fullTextUpdater);
+
+	//Sleep(1000);	// wait so that main window will be displayed on top (i.e. not behind printout window)
+	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
 	g_NeMoRealFeed = make_shared<NeMoRealFeed>();
 	g_NeMoPunctCapit = make_shared<NeMoPC>();
@@ -970,6 +1035,7 @@ int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 	if(hWndPrintout)
 		SendMessage(hWndPrintout, WM_DESTROY, 0, 0);
 
+	thrTextUpdater.request_stop();
 	if(thrOverlay.joinable())
 		thrOverlay.join();
 	if(thrPrintout.joinable())

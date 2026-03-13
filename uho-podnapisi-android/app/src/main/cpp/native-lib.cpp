@@ -84,6 +84,12 @@ Java_com_obstino_uho_1podnapisi_MainService_nativeResetText(
     nrf->resetAudioText = true;
 }
 
+extern "C" JNIEXPORT jfloat /*JNICALL*/ Java_com_obstino_uho_1podnapisi_MainService_nativeGetTimeASR(
+        JNIEnv* env,
+        jobject mainService) {
+    return stream->getTimeASR();
+}
+
 // interface between Java code that records audio and C++ code that will use that audio
 extern "C" JNIEXPORT void JNICALL
 Java_com_obstino_uho_1podnapisi_MainService_nativeAddNewAudio(
@@ -113,6 +119,8 @@ Java_com_obstino_uho_1podnapisi_MainService_nativeStartASR(
 
     __android_log_print(ANDROID_LOG_INFO, "UHO2", "Creating new MainStream object");
     stream = make_shared<MainStream>();
+    stream->setText(L"Podnapisi bodo prikazani tukaj.");
+
     __android_log_print(ANDROID_LOG_INFO, "UHO2", "Creating new NeMoRealFeed object");
     nrf = make_shared<NeMoRealFeed>(manager);
     __android_log_print(ANDROID_LOG_INFO, "UHO2", "Creating new NeMoPC object");

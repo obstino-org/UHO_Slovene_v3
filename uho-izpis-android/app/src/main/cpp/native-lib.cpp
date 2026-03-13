@@ -75,6 +75,12 @@ extern "C" JNIEXPORT jstring /*JNICALL*/ Java_com_obstino_uho_1izpis_MainViewMod
     return env->NewStringUTF(converter.to_bytes(outText.c_str()).c_str());
 }
 
+extern "C" JNIEXPORT jfloat /*JNICALL*/ Java_com_obstino_uho_1izpis_MainViewModel_nativeGetTimeASR(
+        JNIEnv* env,
+        jobject mainService) {
+    return stream->getTimeASR();
+}
+
 // interface between Java code that records audio and C++ code that will use that audio
 extern "C" JNIEXPORT void JNICALL
 Java_com_obstino_uho_1izpis_MainViewModel_nativeAddNewAudio(
