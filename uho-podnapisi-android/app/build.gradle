@@ -25,10 +25,10 @@ android {
 
     defaultConfig {
         applicationId 'com.obstino.uho_podnapisi'
-        minSdk 29
+        minSdk 29   // MediaProjection audio capture was introduced in API level 29
         targetSdk 36
-        versionCode 7
-        versionName "3.1.0"
+        versionCode 9
+        versionName "3.1.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 

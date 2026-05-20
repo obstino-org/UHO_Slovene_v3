@@ -102,11 +102,12 @@ wstring incFullText;
 void fullTextUpdater(std::stop_token stop_token) {
 	int newLen = 0;
 	int prevLen = 0;
-	int endIndex = 0;
-
-	int minLettersPerSecond = 10;	// config
+	float prevLettersPerSec = 5.0f;
+	float endIndex = 0.0f;
+	
+	int minLettersPerSecond = 5;	// config
 	int maxLettersPerSecond = 100;	// config
-	float normalSecondsPerUpdate = 0.5f;	// config
+	float normalSecondsPerUpdate = g_NeMoRealFeed->getTimeASR(); //0.6f;	// config
 	float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
 	float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
@@ -114,39 +115,42 @@ void fullTextUpdater(std::stop_token stop_token) {
 		textLock.lock();
 		newLen = fullText.length();
 		textLock.unlock();
-		
-		if (newLen <= prevLen) {
-			prevLen = newLen;
-			endIndex = newLen;
-		}
 
+		if (newLen < prevLen) {
+			prevLen = newLen;
+			endIndex = std::clamp(endIndex, 0.0f, (float)newLen);
+		}
+		
 		float lettersPerSec;
 		if (newLen == prevLen) {
-			lettersPerSec = minSecondsPerLetter;
+			lettersPerSec = prevLettersPerSec; //maxLettersPerSecond;
 		}
 		else {
+			normalSecondsPerUpdate = g_NeMoRealFeed->getTimeASR();
 			float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
-			secondsPerLetter = std::min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+			//secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+			secondsPerLetter = std::clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
 			lettersPerSec = 1.0f / secondsPerLetter;
+			wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
+			prevLettersPerSec = lettersPerSec;
 		}
-		//wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
-
+		
 		auto t0 = chrono::high_resolution_clock::now();
-		std::this_thread::sleep_for(std::chrono::milliseconds(80));
+		std::this_thread::sleep_for(std::chrono::milliseconds(30));
 		auto t1 = chrono::high_resolution_clock::now();
 
-		float elapsedSec = 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count();
-		int letterIncrement = (int)ceil(elapsedSec * lettersPerSec);
-		//wprintf(L"letterIncrement = %i\n", letterIncrement);
+		float timeElapsedSeconds = 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count();
+		float letterIncrement = timeElapsedSeconds * lettersPerSec;
 
 		endIndex += letterIncrement;
-		if (endIndex >= newLen) {
-			endIndex = newLen;
+		if (endIndex >= (float)prevLen) {
 			prevLen = newLen;
 		}
+		
+		endIndex = std::clamp(endIndex, 0.0f, (float)newLen);
 
 		textLock.lock();
-		int tmp = std::clamp(endIndex, 0, (int)fullText.length());
+		int tmp = (int)endIndex;
 		incFullText = fullText.substr(0, tmp);
 		textLock.unlock();
 	}
@@ -156,6 +160,7 @@ void updateFullText(wstring newFullText) {
 	textLock.lock();
 	wstring prevFullText = fullText;
 	fullText = newFullText;
+	wprintf(L"\n\n\nfullText = %s\n\n\n", fullText.c_str());
 	lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
 	textLock.unlock();
 }
@@ -171,11 +176,11 @@ void newTextCallback(wstring newFullText)
 	}
 
 	textLock.lock();
-	PC_WordToks wtPrevFullText(fullText);
+	PC_WordToks wtPrevFullText(blk + fullText);
 	textLock.unlock();
 
 	//newFullText = correctWstringMapping(newFullText);
-	PC_WordToks wtNewFullText(newFullText);
+	PC_WordToks wtNewFullText(blk + newFullText);
 	
 	wcout << endl;
 	auto t0 = std::chrono::high_resolution_clock::now();
@@ -476,6 +481,7 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 			fullTextCutIndex = (int)incFullText.length();
 			truncFullText = L"";
 		}
+
 		/*
 		if (fullText.length() && fullTextCutIndex <= fullText.length()) {
 			if (fullTextCutIndex == fullText.length())
@@ -839,7 +845,9 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		textLock.unlock();
 
 		// Change * symbol to newline
+		//wprintf(L"11111111111>fullTextMod = %s\n", fullTextMod.c_str());
 		fullTextMod = std::regex_replace(fullTextMod, std::wregex(L"\\*"), L"\r\n\r\n");
+		//wprintf(L"22222222222>fullTextMod = %s\n", fullTextMod.c_str());
 
 		// Get selection info
 		DWORD dwSelFrom, dwSelTo;
@@ -878,6 +886,7 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		//SendMessage(hEdit, EM_GETSEL, (WPARAM)&dwSelFrom, (LPARAM)&dwSelTo);
 
 		// Update EDIT
+		//SetWindowText(hEdit, fullTextMod.c_str());
 		SetWindowText(hEdit, fullTextMod.c_str());
 		
 		// Obtain maximum scroll
@@ -982,6 +991,8 @@ int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 
 	LoadLibrary(TEXT("Msftedit.dll"));
 
+	g_NeMoRealFeed = make_shared<NeMoRealFeed>();
+
 	thread thrOverlay = thread(overlayThread);
 	thread thrPrintout = thread(printoutThread);
 	jthread thrTextUpdater = jthread(fullTextUpdater);
@@ -989,7 +1000,6 @@ int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 	//Sleep(1000);	// wait so that main window will be displayed on top (i.e. not behind printout window)
 	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
-	g_NeMoRealFeed = make_shared<NeMoRealFeed>();
 	g_NeMoPunctCapit = make_shared<NeMoPC>();
 
 	WNDCLASSEX wc = { 0 };

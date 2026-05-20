@@ -22,11 +22,12 @@
 #include "nemo_sortformer.h"
 #include "stream.h"
 #include "levenshtein.h"
+#include "fvad.h"   // https://github.com/dpirch/libfvad/tree/master
 
 class NeMoRealFeed {
 public:
     float captureStepSeconds = 0.6f; //0.75f;    // every captureStepSeconds, obtain new audio
-    float captureWindowSeconds = 5.0f; //6.0f; // speech recognition audio buffer size
+    float captureWindowSeconds = 5.0f;//5.0f; //6.0f; // speech recognition audio buffer size
     float enduringSilenceCount = 2.0f;  // in MainActivity, this many seconds need to be silent to print empty line
     float overlapTextWindow = 0.5f; // 2.0f // longest segment length that will be aligned (larger value corrects more text from past)
 
@@ -46,7 +47,7 @@ public:
     NeMoSortformer sortformer;
 
     //NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), vad(manager, "silero_vad_16k_op15_NEW.onnx") {
-    NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), nemoVad(manager, "marblenet2.onnx", 5.0f), sortformer(manager, "sf21.int8.shrink.onnx", 9.92f) {
+    NeMoRealFeed(AAssetManager *manager): model(manager, "v2.onnx"), /*vad(manager, "silero_vad_16k_op15_NEW.onnx")*/nemoVad(manager, "marblenet2.onnx", 5.0f), sortformer(manager, "sf21.int8.shrink.onnx", 4.96f/*9.92f*/) {
         /*
         __android_log_print(ANDROID_LOG_INFO, "UHO1", "reading wave asset");
         vector<float> audio = readWaveAsset(manager, "test2.wav");
@@ -97,7 +98,25 @@ public:
         pauseLooperThread = pause;
     }
 
-    NeMoInference::WordLevelOutput align(NeMoInference::WordLevelOutput fullText, NeMoInference::WordLevelOutput lastText)
+    vector<float> maxNormalize(vector<float> &audio) {
+        vector<float> out;
+
+        if (!audio.size())
+            return out;
+
+        float maxValue = audio[0];
+        for (int i = 0; i < audio.size(); i++) {
+            if (audio[i] > maxValue)
+                maxValue = audio[i];
+        }
+
+        for (int i = 0; i < audio.size(); i++)
+            out.push_back(audio[i] / maxValue);
+
+        return out;
+    }
+
+    /*NeMoInference::WordLevelOutput align(NeMoInference::WordLevelOutput fullText, NeMoInference::WordLevelOutput lastText)
     {
         NeMoInference::WordLevelOutput fullTextOut = fullText;
         NeMoInference::WordLevelOutput modLastText = lastText;
@@ -177,6 +196,142 @@ public:
         fullTextOut.words.insert(fullTextOut.words.end(), lastText.words.begin(), lastText.words.end());
 
         return fullTextOut;
+    }*/
+
+    NeMoInference::WordLevelOutput align(NeMoInference::WordLevelOutput fullText, NeMoInference::WordLevelOutput lastText)
+    {
+        NeMoInference::WordLevelOutput fullTextOut = fullText;
+        NeMoInference::WordLevelOutput modLastText = lastText;
+
+        if (lastText.timestamps.size() && fullText.timestamps.size() &&
+            lastText.timestamps.back() < fullText.timestamps.back()) {
+            wcout << L"NOT ALIGNING: lastText is shorter than fullText!" << endl;
+            wcout << L"Last text timestamps: " << lastText.toStringTimestamps() << endl;
+            wcout << L"Full text timestamps: " << fullText.toStringTimestamps() << endl;
+            return fullText;
+        }
+
+        // erase lastText's timestamps that extend beyond fullText's last timestamp
+        float maxDiff = 0.3f; //0.3f;
+        while (modLastText.timestamps.size() && fullText.timestamps.size()) {
+            float tmpLastEndTimestamp = modLastText.timestamps[modLastText.timestamps.size() - 1];
+            float fullTextEndTimestamp = fullText.timestamps[fullText.timestamps.size() - 1];
+            if (tmpLastEndTimestamp - fullTextEndTimestamp > maxDiff) {
+                modLastText.timestamps.pop_back();
+                modLastText.words.pop_back();   // added on 5.10.2025
+            }
+            else
+                break;
+        }
+
+        int shift = 0;
+        int maxShift = fullText.timestamps.size(); //std::min(fullText.timestamps.size(), modLastText.timestamps.size());    // leave it this way for now
+
+        int optimalShift = shift;
+        float optimalDTW = std::numeric_limits<float>::max();
+
+        while (shift <= maxShift) {
+            NeMoInference::WordLevelOutput tmpFull = fullText;
+            NeMoInference::WordLevelOutput tmpLast = modLastText; //lastText;
+
+            // leave only last "shift" entries in tmpFull
+            tmpFull.timestamps.erase(tmpFull.timestamps.begin(), tmpFull.timestamps.end() - shift);
+            tmpFull.words.erase(tmpFull.words.begin(), tmpFull.words.end() - shift); // added on 5.10.2025
+            // leave only first "shift" entries in tmpLast
+            if (shift < tmpLast.timestamps.size()) {
+                tmpLast.timestamps.erase(tmpLast.timestamps.begin() + shift, tmpLast.timestamps.end());
+                tmpLast.words.erase(tmpLast.words.begin() + shift, tmpLast.words.end());    // added on 5.10.2025
+            }
+
+            // break if first timestamp is less than zero
+            if (tmpFull.timestamps.size() && tmpFull.timestamps[0] < 0.0f)
+                break;
+
+            // COMMENTED ON 5.10.2025
+            //float dtwDist = DTW(tmpFull.timestamps, tmpLast.timestamps);
+            //if (dtwDist < optimalDTW) {
+            //    optimalDTW = dtwDist;
+            //    optimalShift = shift;
+            //}
+
+            // ADDED ON 5.10.2025 (DTW times Levenshtein distance as a metric)
+            // MODIFIED ON 12.3.2026 (DTW timestamp differences as a metric! Because first timestamp isn't always correct, leading to larger errors when computing DTW's directly)
+            float dtwDist = DTW(tmpFull.timestamps, tmpLast.timestamps); //deltaDTW(tmpFull.timestamps, tmpLast.timestamps);
+            float levDist = levenshteinDist(tmpFull.toString(), tmpLast.toString());
+            //wcout << "tmpFull: " << tmpFull.toString() << endl;
+            //wcout << "tmpLast: " << tmpLast.toString() << endl;
+            //wcout << "levDist: " << levDist << endl << endl;
+            float mulDist = levDist * dtwDist; //dtwDist;    // dtwDist * (float)levDist
+            if (mulDist < optimalDTW) {
+                optimalDTW = mulDist;
+                optimalShift = shift;
+            }
+
+            //wprintf(L"tmpFull timestamps: %s\ntmpLast timestamps: %s\n", tmpFull.toStringTimestamps().c_str(), tmpLast.toStringTimestamps().c_str());
+            //wprintf(L"dtwDist: %.2f\n", dtwDist);
+            //getchar();
+            //wcout << "fullsize: " << tmpFull.timestamps.size() << "; lastsize: " << tmpLast.timestamps.size() << endl;
+            shift++;
+        }
+        //wprintf(L"optimalShift = %i, optimalDTW = %.2f\n", optimalShift, optimalDTW);
+
+        // TEST CODE START  (12.3.2026)
+        /*vector<int> newLineIndexes;
+        for (int i = 0; i < (int)fullTextOut.words.size(); i++) {
+            wstring word = fullTextOut.words[i];
+            if (word.length() && word.back() == L'*')
+                newLineIndexes.push_back(i);
+        }*/
+        vector<float> newLineTimes; // probably word's *end*time would be better
+        for (int i = 0; i < (int)fullTextOut.words.size(); i++) {
+            wstring word = fullTextOut.words[i];
+            if (word.length() && word.back() == L'*')
+                newLineTimes.push_back(fullTextOut.timestamps[i]);
+        }
+        // TEST CODE END
+
+        // erase last "optimalShift" entries
+        fullTextOut.timestamps.erase(fullTextOut.timestamps.end() - optimalShift, fullTextOut.timestamps.end());
+        fullTextOut.words.erase(fullTextOut.words.end() - optimalShift, fullTextOut.words.end());
+
+        // insert "lastText" to end of "fullTextOut"
+        fullTextOut.timestamps.insert(fullTextOut.timestamps.end(), lastText.timestamps.begin(), lastText.timestamps.end());
+        fullTextOut.words.insert(fullTextOut.words.end(), lastText.words.begin(), lastText.words.end());
+
+        for (float time: newLineTimes) {
+            int closestTimeIndex = 0;
+            float closestDiff = std::numeric_limits<float>::max();
+            for (int idx = 0; idx < fullTextOut.timestamps.size(); idx++) {
+                float diff = abs(fullTextOut.timestamps[idx] - time);
+                if (diff < closestDiff) {
+                    closestDiff = diff;
+                    closestTimeIndex = idx;
+                }
+            }
+
+            if (closestDiff <= 0.1f) {
+                wstring &word = fullTextOut.words[closestTimeIndex];
+                if (word.length() && word.back() != L'*')
+                    word.push_back(L'*');
+            }
+        }
+
+        return fullTextOut;
+    }
+
+    vector<bool> dilate(vector<bool> v, int numDilate) {
+        vector<bool> vOut = v;
+        for (int i = 0; i < v.size(); i++)
+        {
+            int from = std::max(i - numDilate, 0);
+            int to = std::min(i + numDilate, (int)v.size() - 1);
+            if (v[i] == true) {
+                for (int j = from; j <= to; j++)
+                    vOut[j] = true;
+            }
+        }
+
+        return vOut;
     }
 
 	void inferenceLoopASR(void (*fTextCallback)(wstring addedTextUTF8), shared_ptr<MainStream> stream) {
@@ -184,206 +339,204 @@ public:
         NeMoInference::WordLevelOutput wlFullText;
         vector<float> spkChgTimestamps;
 
-		while (stopLooperThread == false) {
+        float lastSilenceTime = 0.0f;
+        bool prevSilence = false;
+
+        auto timer0 = chrono::high_resolution_clock::now();
+
+        while (stopLooperThread == false) {
             if(pauseLooperThread == true) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 continue;
             }
 
-            auto timer0 = chrono::high_resolution_clock::now();
             vector<float> audioChunk = stream->getNextAudioChunk(captureStepSeconds);
+            if (!audioChunk.size()) {
+                //wprintf(L"[inferenceLoopASR] zero size, continuing\n");
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
+            }
 
+            int vadChunkSize = (int)(16000.0f * 0.020f);
+            vector<bool> vadOut = nemoVad.forward(audioChunk, true);
 
-            // Add VAD functionality, so that silence/noise doesn't produce text
-            /*
-            static vector<float> prevAudioChunk = vector<float>(audioChunk.size(), 0.0f);
-            static bool vadPrevAllSilence = true;   // true if in prev. iter. there was all silence
-            int vadSpeechBeginSample = 0;
+            int numKeep = (int)ceil((float)audioChunk.size() / (float)vadChunkSize);
+            if(numKeep < vadOut.size()) // if for some reason audio chunk (about 0.6s) is longer than vad buffer (5s)
+                vadOut.erase(vadOut.begin(), vadOut.end() - numKeep);
 
-            bool vadAllSilence = true;
-            int vadSamples = vad.audioChunkSize;
-            vector<float> normChunk = audioChunk;//PreemphasizeAndNormalize(audioChunk);
-            do {
-                vector<float> subChunk = vector<float>(normChunk.begin(), std::min(normChunk.end(), normChunk.begin() + vadSamples));
-                subChunk.resize(vad.audioChunkSize);
-                subChunk = PreemphasizeAndNormalize(subChunk);
+            int numPrevCopy = 0;
+            static vector<bool> vadOutPrev;    // previous vad out (non-dilated)
+            static vector<bool> vadOutPrevDilated;    // previous vad out (dilated)
+            vector<bool> vadOutDilated;
+            vadOutDilated.insert(vadOutDilated.end(), vadOutPrev.begin(), vadOutPrev.end());
+            vadOutDilated.insert(vadOutDilated.end(), vadOut.begin(), vadOut.end());
+            vadOutDilated = dilate(vadOutDilated, 30);
+            for(int i = (int)vadOutPrevDilated.size() - 1; i >= 0; i--) {
+                if(vadOutPrevDilated[i] == 1)
+                    break;
+                if(vadOutDilated[i] == 0)
+                    break;
+                numPrevCopy++;
+            }
+            vadOutPrevDilated = vector<bool>(vadOutDilated.begin(), vadOutDilated.begin() + vadOutPrev.size());
+            vadOutDilated.erase(vadOutDilated.begin(), vadOutDilated.begin() + vadOutPrev.size());
+            vadOutPrev = vadOut;
+            vadOut = vadOutDilated;
+            __android_log_print(ANDROID_LOG_INFO, "UHO2", "vad_out=%i", (int)vadOut[0]);
 
-                float vadThreshold = 0.5f; //0.5f;
-                if (vad.forward(subChunk) > vadThreshold) {
-                    vadAllSilence = false;
-                    //break;    // <-- don't break, because we want to pass through all audio chunks for reliable voice detection
-                }
+            vector<float> prevFullAudio = fullAudio;
+            vector<float> newAudio;
 
-                if(vadAllSilence == true)
-                    vadSpeechBeginSample += subChunk.size();
+            static vector<float> prevAudioChunk((int)(captureStepSeconds * 16000.0f));
+            {
+                // numPrevCopy = std::min(numPrevCopy, 6);
+                __android_log_print(ANDROID_LOG_INFO, "UHO2", "numPrevCopy=%i", numPrevCopy);
+                int from = std::max((int)prevAudioChunk.size() - numPrevCopy*vadChunkSize, 0);
+                int to = (int)prevAudioChunk.size();
+                newAudio.insert(newAudio.end(), prevAudioChunk.begin() + from, prevAudioChunk.begin() + to);
+            }
 
-                normChunk.erase(normChunk.begin(), std::min(normChunk.end(), normChunk.begin() + vadSamples));
-            } while (normChunk.size());
+            for (int i = 0; i < vadOut.size(); i++) {
+                // vadOut[i] = true;
+                if (vadOut[i] == false)
+                    continue;
 
-            //__android_log_print(ANDROID_LOG_INFO, "UHO2", "VAD == %s", (vadAllSilence)?"Silence":"SOUND");
+                int from = i * vadChunkSize;
+                int to = std::min((int)audioChunk.size(), from + vadChunkSize);
 
-            if(!vadAllSilence && vadPrevAllSilence) {
-                //__android_log_print(ANDROID_LOG_INFO, "UHO2", "INCLUDING? vadSpeechBeginSeconds=%.2f", (double)vadSpeechBeginSample/16000.0);
-                int numSilenceSamplesIncluded = (int)(16000.0f * 0.2f);   // 0.2 seconds of silence is included (prepended)
-                if(vadSpeechBeginSample < numSilenceSamplesIncluded) {
-                    int numSamplesFromPrevIteration = numSilenceSamplesIncluded - vadSpeechBeginSample;
-                    if(fullAudio.size() > numSamplesFromPrevIteration && prevAudioChunk.size() > numSamplesFromPrevIteration) {
-                        __android_log_print(ANDROID_LOG_INFO, "UHO2", "INCLUDING %.2f SECONDS from prevAudioChunk", (double)numSamplesFromPrevIteration/16000.0);
-                        // replace last "numSamplesFromPrevIteration" inside fullAudio with silence from previous audio chunk
-                        fullAudio.erase(fullAudio.end() - numSamplesFromPrevIteration, fullAudio.end());
-                        fullAudio.insert(fullAudio.end(), prevAudioChunk.end() - numSamplesFromPrevIteration, prevAudioChunk.end());
+                newAudio.insert(newAudio.end(), audioChunk.begin() + from, audioChunk.begin() + to);
+            }
+            prevAudioChunk = audioChunk;
+            fullAudio.insert(fullAudio.end(), newAudio.begin(), newAudio.end());
+
+            int fullAudioNewSamples = (int)(fullAudio.size() - prevFullAudio.size());
+            if (fullAudioNewSamples == 0) {
+                float timeDiff = (float)audioChunk.size() / 16000.0f;
+
+                // append newline character if lastSilenceTime >= enduringSilenceCount (2 seconds)
+                lastSilenceTime += timeDiff;
+                if (lastSilenceTime >= enduringSilenceCount) {
+                    if (!wlFullText.words.empty()) {
+                        wstring& lastWord = wlFullText.words.back();
+                        if (lastWord.back() != L'*') {
+                            __android_log_print(ANDROID_LOG_INFO, "UHO2", "adding newline!");
+                            lastWord.push_back(L'*');
+                        }
                     }
                 }
+                // (end of append code)
+
+                if (prevSilence == false) {
+                    __android_log_print(ANDROID_LOG_INFO, "UHO2", "decoding last word, though no new speech in this chunk");
+                    //wprintf(L"decoding last word, though no new speech in this chunk\n");
+                    prevSilence = true;
+                }
+                else {
+                    __android_log_print(ANDROID_LOG_INFO, "UHO2", "continuing, no new speech in this chunk");
+                    fTextCallback(wlFullText.toString(false)); // print, but now include last word (false param)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    timer0 = chrono::high_resolution_clock::now(); // since it was silence, we reset "audio start"-count, i.e. timer0
+                    continue;
+                }
             }
-
-            prevAudioChunk = audioChunk;
-            if (vadAllSilence == true) {
-                for (int i = 0; i < audioChunk.size(); i++)
-                    audioChunk[i] = 0.0f;
+            else {
+                lastSilenceTime = 0.0f;
+                prevSilence = false;
             }
+            float fullAudioNewTime = (float)fullAudioNewSamples / 16000.0f;
 
-            vadPrevAllSilence = vadAllSilence;
-            */
-
-            static vector<float> prevSilentChunks;
-            float memoryPrevSilentChunks = 1.0f;    // in seconds (must be shorter than captureWindowSeconds)
-            float minSilenceBeforeMuting = 2.0f;
-            float currSilence = 0.0f;
-
-            bool vadAllSilence = (nemoVad.streamHasSpeech(audioChunk) == false);
-            static float silenceDuration = 0.0f;
-
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "NeMoVAD: %s", (vadAllSilence)?"Silence":"SOUND");
-
-            if (vadAllSilence) {
-                // append current audio chunk to end of previous silent chunks and limit its duration to "memoryPrevSilentChunks"
-                prevSilentChunks.insert(prevSilentChunks.end(), audioChunk.begin(), audioChunk.end());
-                int numEraseFromStart = (int)prevSilentChunks.size() - (int)(16000.0f * memoryPrevSilentChunks);
-                if (numEraseFromStart > 0)
-                    prevSilentChunks.erase(prevSilentChunks.begin(), prevSilentChunks.begin() + numEraseFromStart);
-
-                currSilence = (float)audioChunk.size() / 16000.0f;
-                silenceDuration += currSilence;
-            }
-
-            if (!vadAllSilence && silenceDuration > 0.0f) {
-                __android_log_print(ANDROID_LOG_INFO, "UHO2", "NeMoVAD: replacing last %.2f seconds",  (float)prevSilentChunks.size()/16000.0f);
-                // Insert previous audio chunks in place of what were zeros
-                fullAudio.erase(fullAudio.end() - (int)prevSilentChunks.size(), fullAudio.end());
-                fullAudio.insert(fullAudio.end(), prevSilentChunks.begin(), prevSilentChunks.end());
-                silenceDuration = 0.0f;
-                prevSilentChunks.clear();
-            }
-
-            if (silenceDuration > currSilence && silenceDuration > minSilenceBeforeMuting) {
-                __android_log_print(ANDROID_LOG_INFO, "UHO2", "NeMoVAD: all silence for last %.2f seconds; muting", silenceDuration);
-                for (int i = 0; i < audioChunk.size(); i++)
-                    audioChunk[i] = 0.0f;
-            }
-            // -------------------------------------------------------
-
-            fullAudio.insert(fullAudio.end(), audioChunk.begin(), audioChunk.end());
-
-            int diff = (int)fullAudio.size() - (int)(captureWindowSeconds * (float)16000);
-            if (diff > 0) {
-                fullAudio.erase(fullAudio.begin(), fullAudio.begin() + diff);
-                fullAudio.insert(fullAudio.begin(), (int)(16000.0f * audioPaddingTime), 0.0f);
-                diff -= (int)(16000.0 * audioPaddingTime);
-            }
-
-            // Shift timestamps of wlFullText by same amount of samples we erased from fullAudio (time=diff/sample_rate)
+            // erase from beginning of fullAudio, to keep it captureWindowSeconds
+            int diff = (int)fullAudio.size() - (int)(captureWindowSeconds * 16000.0f);
+            float timeDiff = (float)diff / 16000.0f;
             if (diff > 0)
-            {
-                float dt = (float)diff / (float)16000.0;
-                for (int i = 0; i < wlFullText.timestamps.size(); i++)
-                    wlFullText.timestamps[i] -= dt;
+                fullAudio.erase(fullAudio.begin(), fullAudio.begin() + diff);
 
-                // time shift timestamps from previous iterations
-                for (float& time : spkChgTimestamps)
-                    time -= dt;
-                //wcout << "MOD FULL timestamps:\n" << wlFullText.toStringTimestamps() << endl;
+            // time shift previous timestamps
+            if (timeDiff > 0.0f) {
+                for (float& ts : wlFullText.timestamps)
+                    ts = ts - timeDiff;
+
+                for (float& ts : spkChgTimestamps)
+                    ts = ts - timeDiff;
             }
 
-            vector<float> normFullAudio = PreemphasizeAndNormalize(fullAudio);
-            normFullAudio.insert(normFullAudio.end(), (int)(16000.0f * audioPaddingTime), 0.0f);
+            // ASR inference
+            vector<float> fullAudioPadded = fullAudio;
+            fullAudioPadded.insert(fullAudioPadded.begin(), 8000, 0.0f);
+            fullAudioPadded.insert(fullAudioPadded.end(), 8000, 0.0f);
 
             auto t0 = chrono::high_resolution_clock::now();
-            NeMoInference::NeMoOut modelOut = model.forward(normFullAudio);
+            NeMoInference::NeMoOut modelOut = model.forward(fullAudioPadded);
             auto t1 = chrono::high_resolution_clock::now();
             __android_log_print(ANDROID_LOG_INFO, "UHO2", "model.forward took %lld ms", chrono::duration_cast<chrono::milliseconds>(t1-t0).count());
 
             NeMoInference::WordLevelOutput wlOut = model.convertTokensToWords(modelOut);
             NeMoInference::WordLevelOutput wlMod;
 
-            // Remove first few tokens that begin at < 0.5 s
             for (int i = 0; i < wlOut.timestamps.size(); i++) {
-                // shift timestamps by padding time
-                wlOut.timestamps[i] -= audioPaddingTime;    // ADDED 19.10.2025
-
-                if (wlOut.timestamps[i] < 0.5)
-                    continue;
-
                 wlMod.timestamps.push_back(wlOut.timestamps[i]);
                 wlMod.words.push_back(wlOut.words[i]);
             }
 
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "wlOut words size = %i\n", (int)wlOut.words.size());
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "Orig: %ls\nPartial: %ls\n", wlOut.toString().c_str(), wlMod.toString().c_str());
-            //wcout << "Orig:\n" << wlOut.toString() << "\nPartial:\n" << wlMod.toString() << endl;
-
-            // Erase all newly recognized wlMod tokens that are more than 2 seconds before
-            // previous full text's end token timestamp
+            // delete all words "overlapTextWindow" seconds before old text's last timestamp
             float lastFullTextTimestamp = 0.0f;
             if (wlFullText.timestamps.size())
                 lastFullTextTimestamp = wlFullText.timestamps[wlFullText.timestamps.size() - 1];
-            while (wlMod.words.size()) {
-                if (wlMod.timestamps[0] < (lastFullTextTimestamp - overlapTextWindow)) {
-                    wlMod.words.erase(wlMod.words.begin(), wlMod.words.begin() + 1);
-                    wlMod.timestamps.erase(wlMod.timestamps.begin(), wlMod.timestamps.begin() + 1);
-                }
-                else break;
+
+            int wlModNumDelete = 0;
+            int numPastWords = 0;
+
+            int maxPastWordsToKeep = 3;
+
+            for (int i = 0; i < wlMod.words.size(); i++) {
+                if (wlMod.timestamps[i] < (lastFullTextTimestamp - overlapTextWindow))
+                    wlModNumDelete = i;
+
+                if (wlMod.timestamps[i] < lastFullTextTimestamp)
+                    numPastWords = i;
+            }
+            wlModNumDelete = std::max(wlModNumDelete, std::max(numPastWords - maxPastWordsToKeep, 0));
+
+            if (wlModNumDelete > 0) {
+                wlMod.words.erase(wlMod.words.begin(), wlMod.words.begin() + wlModNumDelete);
+                wlMod.timestamps.erase(wlMod.timestamps.begin(), wlMod.timestamps.begin() + wlModNumDelete);
             }
 
-            bool removeLast = false;
             // If last word is cut in-between speech (last silence time is low), remove it
-            if(removeUnfinishedWord && modelOut.lastSilenceTime < (0.1f + audioPaddingTime) && !wlMod.words.empty()) {
-                __android_log_print(ANDROID_LOG_INFO, "UHO2", "IT HAPPENED");
+            bool removeLast = false;
+            if (removeUnfinishedWord && modelOut.lastSilenceTime < (0.1f + audioPaddingTime) && !wlMod.words.empty() && prevSilence == false) {
+                __android_log_print(ANDROID_LOG_INFO, "UHO2", "Removing last word. lastSilenceTime = %.2f", modelOut.lastSilenceTime);
                 removeLast = true;
-                //wlMod.words.pop_back();
-                //wlMod.timestamps.pop_back();
             }
+
+            wprintf(L"ALIGNING:\n");
+            for (int i = 0; i < wlFullText.words.size(); i++)
+                wprintf(L"\twlFullText[%i] @t=%.3f: %s\n", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
+            wprintf(L"WITH:\n");
+            for (int i = 0; i < wlMod.words.size(); i++)
+                wprintf(L"\twlMod[%i] @t=%.3f: %s\n", i, wlMod.timestamps[i], wlMod.words[i].c_str());
 
             wlFullText = align(wlFullText, wlMod);
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "FULL: %ls\n", wlFullText.toString().c_str());
-            //wcout << "Full:\n" << wlFullText.toString() << endl;
 
-            //if (modelOut.lastSilenceTime > (1.0f + captureStepSeconds)) {
-            //    wcout << "CONTINUING, as lastSilenceTime is " << modelOut.lastSilenceTime << endl;
-            //    continue;
-            //}
+            wprintf(L"RESULT:\n");
+            for (int i = 0; i < wlFullText.words.size(); i++)
+                wprintf(L"\twlFullText_RES[%i] @t=%.3f: %s\n", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
+            wprintf(L"\n");
 
             // ##################  SPEAKER CHANGE DETECTION ####################
-            detectSpeakerChange(normFullAudio, audioChunk, spkChgTimestamps, wlFullText);
+            detectSpeakerChange(fullAudioPadded, newAudio, spkChgTimestamps, wlFullText);
             // #################################################################
-            if(removeLast && !wlFullText.words.empty()) {
-                wlFullText.words.pop_back();
-                wlFullText.timestamps.pop_back();
-            }
-
-            if (modelOut.lastSilenceTime > (2.0f + captureStepSeconds)) {
-                continue;   // consider sleep 10ms?
-            }
 
             auto timer1 = chrono::high_resolution_clock::now();
-            float elapsedSeconds = 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(timer1 - timer0).count();
+            float holdupTime = 0.0f;   // assures smoother letter-by-letter printout experience during continuous speech
+            float elapsedSeconds = holdupTime + 0.001f * (float)chrono::duration_cast<chrono::milliseconds>(timer1 - timer0).count();
             stream->setTimeASR(elapsedSeconds);
+            timer0 = chrono::high_resolution_clock::now();
 
-            fTextCallback(wlFullText.toString2(enduringSilenceCount));
+            fTextCallback(wlFullText.toString(removeLast));
 		}
 
-		// wprintf(L"Out of loop!\n");
 		looperThread.detach();
-		// wprintf(L"Detached looperThread\n");
 	}
 
     void detectSpeakerChange(vector<float> &normFullAudio, vector<float> &audioChunk, vector<float> &spkChgTimestamps, NeMoInference::WordLevelOutput& wlFullText) {
@@ -394,7 +547,10 @@ public:
         vector<float> spkChgOut = sortformer.forward2(audioChunk);
         // time shift and append current timestamps, so that they can be aligned with timestamps of words
         for (float& time : spkChgOut) {
-            time = normFullAudioSeconds - 2.0f*audioPaddingTime - audioChunkSeconds + time;
+            time = normFullAudioSeconds - audioChunkSeconds + time - audioPaddingTime;
+
+            // COMMENTED ON 13.3.2026
+            //time = normFullAudioSeconds - 2.0f*audioPaddingTime - audioChunkSeconds + time;
             spkChgTimestamps.push_back(time);
         }
 

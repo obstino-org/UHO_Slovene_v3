@@ -30,6 +30,28 @@ add_library( # Sets the name of the library.
         native-lib.cpp
         kiss_fftr.c
         kiss_fft.c
+
+        # fvad (WebRTC VAD)
+        fvad.h
+        fvad.c
+        signal_processing/division_operations.c
+        signal_processing/energy.c
+        signal_processing/get_scaling_square.c
+        signal_processing/resample_48khz.c
+        signal_processing/resample_by_2_internal.c
+        signal_processing/resample_by_2_internal.h
+        signal_processing/resample_fractional.c
+        signal_processing/signal_processing_library.h
+        signal_processing/spl_inl.c
+        signal_processing/spl_inl.h
+        vad/vad_core.c
+        vad/vad_core.h
+        vad/vad_filterbank.c
+        vad/vad_filterbank.h
+        vad/vad_gmm.c
+        vad/vad_gmm.h
+        vad/vad_sp.c
+        vad/vad_sp.h
 )
 
 # Searches for a specified prebuilt library and stores the path as a

@@ -25,10 +25,10 @@ android {
 
     defaultConfig {
         applicationId 'com.obstino.uho_izpis'
-        minSdk 27
+        minSdk 23 //27
         targetSdk 36
-        versionCode 7
-        versionName "3.1.0"
+        versionCode 9
+        versionName "3.1.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 

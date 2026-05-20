@@ -16,7 +16,7 @@ public:
     mutex textLock;
     mutex newAudioLock;
 
-    int vadChunkSize = 512;
+    int vadChunkSize = 320; // 320==20ms //512;
     vector<float> audio;
 
     wstring fullText;

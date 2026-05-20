@@ -109,13 +109,13 @@ public:
 		vector<float> normAudio;
 
 		if (!streaming) {
-			normAudio = maxNormalize(chunk);
+			normAudio = chunk; //maxNormalize(chunk);
 		}
 		else {
 			// (TODO: test situation where chunk.size() > bufferSize)
 			rawAudioBuffer.insert(rawAudioBuffer.end(), chunk.begin(), chunk.end());
 			rawAudioBuffer.erase(rawAudioBuffer.begin(), rawAudioBuffer.begin() + chunk.size());
-			normAudio = maxNormalize(rawAudioBuffer);
+			normAudio = rawAudioBuffer; //maxNormalize(rawAudioBuffer);
 		}
 
 		vector<float> mel = computeFeatures.computeLogMel(normAudio, false, true);

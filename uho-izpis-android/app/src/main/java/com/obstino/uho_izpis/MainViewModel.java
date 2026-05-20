@@ -3,6 +3,9 @@
 
 package com.obstino.uho_izpis;
 
+import static android.content.Context.AUDIO_SERVICE;
+import static androidx.core.content.ContextCompat.getSystemService;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -10,6 +13,7 @@ import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
@@ -143,11 +147,11 @@ public class MainViewModel extends ViewModel {
 
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); //THREAD_PRIORITY_FOREGROUND);
 
-            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            /*if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
                 cleanup();
                 sendControlMessage(MainActivity.MSG_STARTERROR);
                 return;
-            }
+            }*/
 
             if (ActivityCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 cleanup();
@@ -163,8 +167,19 @@ public class MainViewModel extends ViewModel {
             AudioRecord audioRecord;
 
             // Record from microphone
+            // (changed to UNPROCESSED/MIC on 22.3.2026 as VOICE_RECOGNITION's noise cancellation may cause words not to be picked up by relevant nearby speech sources such as radio or TV);
+            // (alternatively you may try MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            int audioSource;
+            AudioManager audioManager = (AudioManager)context.getSystemService(AUDIO_SERVICE);
+            String unprocessedProperty = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED);
+            if (AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED.equals(unprocessedProperty)) {
+                audioSource = MediaRecorder.AudioSource.UNPROCESSED;
+            } else {
+                audioSource = MediaRecorder.AudioSource.MIC;
+            }
+
             audioRecord = new AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    audioSource,
                     16000,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_FLOAT,

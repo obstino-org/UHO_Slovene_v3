@@ -65,6 +65,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 
 public class MainService extends AccessibilityService {
@@ -117,23 +118,32 @@ public class MainService extends AccessibilityService {
                     // -- if handlerQueueCount > 0, start is already in running, return "can't init start"
                     // -- if handlerQueueCount = 0 and main thread is running, we can safely signalize to stop
                     // -- otherwise, if main thread isn't running, activity can show permission dialogs and start
-                    if (handlerQueueCount > 0) {
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
-                    } else if (mainThreadRunning()) {
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTOP);
-                    } else {
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
+                    switch(getSpeechRecognitionState()) {
+                        case waitstart:
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
+                            break;
+                        case started:
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTOP);
+                            break;
+                        case stopped:
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
+                            break;
                     }
+
                     break;
 
                 case MainActivity.MSG_GETSTARTSTATE:
-                    if (handlerQueueCount > 0)
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_WAITSTART);
-                    else if (mainThreadRunning())
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STARTED);
-                    else
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
-
+                    switch(getSpeechRecognitionState()) {
+                        case waitstart:
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_WAITSTART);
+                            break;
+                        case started:
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_STARTED);
+                            break;
+                        case stopped:
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
+                            break;
+                    }
                     break;
 
                 case MainActivity.MSG_STARTSTOP:
@@ -141,17 +151,17 @@ public class MainService extends AccessibilityService {
 
                     onNewTextReset();
 
-                    if (handlerQueueCount > 0) {
-                        // signalize that it's currently still in stopped state
+                    SpeechRecognitionState recognitionState = getSpeechRecognitionState();
+
+                    if(recognitionState == SpeechRecognitionState.waitstart) {
                         Log.i("UHO2", "Service sending MSG_STOPPED");
                         sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
                         break;
                     }
 
-                    Log.i("UHO2", "Service 11111");
-                    if (mainThreadRunning()) {
+                    if(recognitionState == SpeechRecognitionState.started) {
                         Log.i("UHO2", "[MainService:MyBroadcastReceiver:parseMessage] setting mainThreadStopSignal to true");
-                        mainThreadStopSignal = true;
+                        mainThreadStopSignal = true;    // TODO race condition check
                         break;
                     }
 
@@ -200,7 +210,7 @@ public class MainService extends AccessibilityService {
         }
     }
 
-            // Triggered when we start the service (called every time startService is called, can be done multiple times -- Intent contains info)
+    // Triggered when we start the service (called every time startService is called, can be done multiple times -- Intent contains info)
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if(intent == null)
@@ -429,13 +439,26 @@ public class MainService extends AccessibilityService {
         super.onDestroy();
     }*/
 
+    enum SpeechRecognitionState {
+        waitstart,
+        started,
+        stopped
+    }
+
+    SpeechRecognitionState getSpeechRecognitionState() {
+        if (handlerQueueCount > 0)
+            return SpeechRecognitionState.waitstart;
+        else if (mainThreadRunning())
+            return SpeechRecognitionState.started;
+        else
+            return SpeechRecognitionState.stopped;
+    }
+
     boolean isSpeechRecognitionActive() {
+        // it's 100% in MainActivity.MSG_STOPPED state
         if (handlerQueueCount > 0)
             return true;    // infact it's in MainActivity.MSG_WAITSTART state (start-in-progress state)
-        else if (mainThreadRunning())
-            return true;    // it's 100% in MainActivity.MSG_STARTED state
-        else
-            return false;   // it's 100% in MainActivity.MSG_STOPPED state
+        else return mainThreadRunning();    // it's 100% in MainActivity.MSG_STARTED state
     }
 
     void sendMainActivityBroadcastMessage(int m) {
@@ -999,6 +1022,13 @@ public class MainService extends AccessibilityService {
         resetLayout(true);
     }
 
+    enum MainThreadState {
+
+    }
+
+    //Queue<MainThreadMsg> mainThreadQueue = new ConcurrentLinkedQueue<>();
+
+
     Runnable mainThreadRunnable = new Runnable() {
         //OrientationEventListener orientationEventListener;
 
@@ -1082,6 +1112,8 @@ public class MainService extends AccessibilityService {
 
         @Override
         public void run() {
+            // mainThreadQueue.clear();
+
             // The code will assume that if we run using media projection, we already have a valid token (mediaProjection variable)
             //boolean useMicrophone = prefs.getBoolean("useMicrophone", SettingsActivity.defaultUseMicrophone);
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); //THREAD_PRIORITY_FOREGROUND);
@@ -1092,11 +1124,11 @@ public class MainService extends AccessibilityService {
             createLayout();
             Log.i("UHO2", "Created");
 
-            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            /*if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
                 cleanup();
                 sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
                 return;
-            }
+            }*/
 
             if (ActivityCompat.checkSelfPermission(getApplicationContext(), android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 cleanup();
@@ -1311,12 +1343,6 @@ public class MainService extends AccessibilityService {
         onNewTextHandler(text, (float)elapsedSeconds);
     }
 
-    int newLen = 0;
-    int prevLen = 0;
-    int endIndex = 0;
-    long systemTimePrev = System.nanoTime();
-    String incFullText = "";
-
     void onNewTextReset() {
         newLen = 0;
         prevLen = 0;
@@ -1325,7 +1351,111 @@ public class MainService extends AccessibilityService {
         incFullText = "";
     }
 
+    /*
+    int newLen = 0;
+    int prevLen = 0;
+    float endIndex = 0.0f;
+    long systemTimePrev = System.nanoTime();
+    String incFullText = "";
+    */
+
+    int newLen = 0;
+    int prevLen = 0;
+    float prevLettersPerSec = 5.0f;
+    float endIndex = 0.0f;
+    long systemTimePrev = System.nanoTime();
+    String incFullText;
+
     void onNewTextHandler(String fullText, float timeElapsedSeconds) {
+        int minLettersPerSecond = 5;	// config
+        int maxLettersPerSecond = 100;	// config
+        float normalSecondsPerUpdate = nativeGetTimeASR(); //0.6f;	// config
+        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
+        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
+
+        //Log.i("UHO4", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        //Log.i("UHO4", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+
+        newLen = fullText.length();
+        if (newLen < prevLen) {
+            prevLen = newLen;
+            endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
+        }
+
+        float lettersPerSec;
+        if (newLen == prevLen) {
+            Log.i("UHO4", String.format("newLen = prevLen\n", timeElapsedSeconds));
+            lettersPerSec = prevLettersPerSec; //maxLettersPerSecond;
+        }
+        else {
+            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
+            //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
+            lettersPerSec = 1.0f / secondsPerLetter;
+            Log.i("UHO4", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            prevLettersPerSec = lettersPerSec;
+        }
+
+        //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
+        float letterIncrement = timeElapsedSeconds * lettersPerSec;
+        Log.i("UHO4", "letterIncrement = " + letterIncrement);
+
+        endIndex += letterIncrement;
+
+        if (endIndex >= (float)prevLen) {
+            prevLen = newLen;
+        }
+        Log.i("UHO4", "endIndex = " + endIndex);
+        Log.i("UHO4", "prevLen=" + prevLen + "  newLen=" + newLen);
+
+        endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
+
+        int tmp = (int)endIndex;
+        incFullText = fullText.substring(0, tmp);
+    }
+
+    /*void onNewTextHandler(String fullText, float timeElapsedSeconds) {
+        int minLettersPerSecond = 5;	// config
+        int maxLettersPerSecond = 100;	// config
+        float normalSecondsPerUpdate = nativeGetTimeASR(); //0.6f;	// config
+        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
+        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
+
+        Log.i("UHO1", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        Log.i("UHO1", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+
+        newLen = fullText.length();
+        if (newLen < prevLen) {
+            prevLen = newLen;
+            endIndex = (float)newLen;
+        }
+
+        float lettersPerSec;
+        if (newLen == prevLen) {
+            lettersPerSec = maxLettersPerSecond;
+        }
+        else {
+            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
+            //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);
+            lettersPerSec = 1.0f / secondsPerLetter;
+            Log.i("UHO1", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+        }
+
+        //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
+        float letterIncrement = timeElapsedSeconds * lettersPerSec;
+        //Log.i("UHO1", "letterIncrement = " + letterIncrement);
+
+        endIndex += letterIncrement;
+        if (endIndex >= (float)newLen) {
+            endIndex = (float)newLen;
+            prevLen = newLen;
+        }
+
+        int tmp = Math.clamp((int)endIndex, 0, (int)fullText.length());
+        incFullText = fullText.substring(0, tmp);
+    }*/
+    /*void onNewTextHandler(String fullText, float timeElapsedSeconds) {
         int minLettersPerSecond = 10;	// config
         int maxLettersPerSecond = 100;	// config
         float normalSecondsPerUpdate = nativeGetTimeASR(); //0.6f;	// config
@@ -1360,7 +1490,7 @@ public class MainService extends AccessibilityService {
 
         int tmp = Math.clamp(endIndex, 0, (int)fullText.length());
         incFullText = fullText.substring(0, tmp);
-    }
+    }*/
 
     public boolean isTablet(Context context) {  // suggested by GPT
         return (context.getResources().getConfiguration().screenLayout

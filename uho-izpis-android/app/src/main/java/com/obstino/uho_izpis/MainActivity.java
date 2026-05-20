@@ -218,46 +218,100 @@ public class MainActivity extends AppCompatActivity {
 
     int newLen = 0;
     int prevLen = 0;
-    int endIndex = 0;
+    float prevLettersPerSec = 5.0f;
+    float endIndex = 0.0f;
     long systemTimePrev = System.nanoTime();
     String incFullText;
 
     void onNewTextHandler(String fullText, float timeElapsedSeconds) {
-        int minLettersPerSecond = 10;	// config
+        int minLettersPerSecond = 5;	// config
         int maxLettersPerSecond = 100;	// config
         float normalSecondsPerUpdate = viewModel.nativeGetTimeASR(); //0.6f;	// config
         float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
         float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
+        //Log.i("UHO4", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        //Log.i("UHO4", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+
         newLen = fullText.length();
-        if (newLen <= prevLen) {
+        if (newLen < prevLen) {
             prevLen = newLen;
-            endIndex = newLen;
+            endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
         }
 
         float lettersPerSec;
         if (newLen == prevLen) {
-            lettersPerSec = minSecondsPerLetter;
+            lettersPerSec = prevLettersPerSec; //maxLettersPerSecond;
         }
         else {
             float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
-            secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
             lettersPerSec = 1.0f / secondsPerLetter;
+            Log.i("UHO4", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            prevLettersPerSec = lettersPerSec;
         }
-        //wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
 
-        int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
-        //wprintf(L"letterIncrement = %i\n", letterIncrement);
+        //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
+        float letterIncrement = timeElapsedSeconds * lettersPerSec;
+        Log.i("UHO4", "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
-        if (endIndex >= newLen) {
-            endIndex = newLen;
+
+        if (endIndex >= (float)prevLen) {
+            prevLen = newLen;
+        }
+        Log.i("UHO4", "endIndex = " + endIndex);
+        Log.i("UHO4", "prevLen=" + prevLen + "  newLen=" + newLen);
+
+        endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
+
+        int tmp = (int)endIndex;
+        incFullText = fullText.substring(0, tmp);
+    }
+
+    /*void onNewTextHandler(String fullText, float timeElapsedSeconds) {
+        int minLettersPerSecond = 5;	// config
+        int maxLettersPerSecond = 100;	// config
+        float normalSecondsPerUpdate = viewModel.nativeGetTimeASR(); //0.6f;	// config
+        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
+        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
+
+        Log.i("UHO1", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        Log.i("UHO1", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+
+        newLen = fullText.length();
+        if (newLen < prevLen) {
+            prevLen = newLen;
+            endIndex = (float)newLen;
+        }
+
+        float lettersPerSec;
+        if (newLen == prevLen) {
+            Log.i("UHO1", String.format("newLen = prevLen\n", timeElapsedSeconds));
+            lettersPerSec = maxLettersPerSecond;
+        }
+        else {
+            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
+            //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
+            secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
+            lettersPerSec = 1.0f / secondsPerLetter;
+            Log.i("UHO1", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+        }
+
+        //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
+        float letterIncrement = timeElapsedSeconds * lettersPerSec;
+        //Log.i("UHO1", "letterIncrement = " + letterIncrement);
+
+        endIndex += letterIncrement;
+        if (endIndex >= (float)newLen) {
+            endIndex = (float)newLen;
             prevLen = newLen;
         }
 
-        int tmp = Math.clamp(endIndex, 0, (int)fullText.length());
+        int tmp = Math.clamp((int)endIndex, 0, (int)fullText.length());
         incFullText = fullText.substring(0, tmp);
-    }
+    }*/
 
     boolean darkModeEnabled = false;
 

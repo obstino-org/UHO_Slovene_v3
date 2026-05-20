@@ -34,16 +34,43 @@ public:
 		rawAudioBuffer = vector<float>(bufferSize, 0.0f);
 	}
 
+	vector<float> stdNormalize(vector<float>& audio) {
+		vector<float> out;
+
+		int num = audio.size();
+		if (!num)
+			return out;
+
+		float mean = 0.0f;
+		float std = 0.0f;
+
+		for (int i = 0; i < num; i++)
+			mean += audio[i];
+		mean /= (float)num;
+
+		for (int i = 0; i < num; i++)
+			std += pow(audio[i] - mean, 2.0f);
+		std /= (float)num;
+		std = sqrt(std);
+
+		for (int i = 0; i < num; i++) {
+			float val = (audio[i] - mean) / (std + 1.0e-5f);
+			out.push_back(val);
+		}
+
+		return out;
+	}
+
 	vector<float> maxNormalize(vector<float> &audio) {
 		vector<float> out;
 		
 		if (!audio.size())
 			return out;
 
-		float maxValue = audio[0];
+		float maxValue = abs(audio[0]);
 		for (int i = 0; i < audio.size(); i++) {
-			if (audio[i] > maxValue)
-				maxValue = audio[i];
+			if (abs(audio[i]) > maxValue)
+				maxValue = abs(audio[i]);
 		}
 
 		for (int i = 0; i < audio.size(); i++)
@@ -79,11 +106,16 @@ public:
 
 		if (!streaming) {
 			normAudio = maxNormalize(chunk);
+			//normAudio = chunk;
 		}
 		else {
 			// (TODO: test situation where chunk.size() > bufferSize)
 			rawAudioBuffer.insert(rawAudioBuffer.end(), chunk.begin(), chunk.end());
 			rawAudioBuffer.erase(rawAudioBuffer.begin(), rawAudioBuffer.begin() + chunk.size());
+			
+			// "Pre-Processing Not Needed" according to https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0
+			//normAudio = rawAudioBuffer;
+			//normAudio = stdNormalize(rawAudioBuffer);
 			normAudio = maxNormalize(rawAudioBuffer);
 		}
 

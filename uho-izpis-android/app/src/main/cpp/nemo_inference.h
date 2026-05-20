@@ -134,19 +134,22 @@ public:
             timestamps = wlo.timestamps;
         }
 
-        wstring toString() {
+        wstring toString(bool removeLast = false) {
             wstring res = L"";
-            for (int i = 0; i < words.size(); i++)
+            int num = std::max((int)words.size() - (removeLast?1:0), 0);
+
+            for (int i = 0; i < num; i++)
                 res += words[i] + L" ";
             return res;
         }
 
         // unlike toString, this function adds * character whenever there's been enduring silence in speech
-        wstring toString2(float enduringSilenceTime = 2.0f) {
+        wstring toString2(float enduringSilenceTime = 2.0f, bool removeLast = false) {
             wstring res = L"";
+            int num = std::max((int)words.size() - (removeLast?1:0), 0);
 
-            for (int i = 0; i < words.size(); i++) {
-                if(i > 0 && (timestamps[i] - timestamps[i-1]) > enduringSilenceTime)
+            for (int i = 0; i < num; i++) {
+                if (i > 0 && (timestamps[i] - timestamps[i - 1]) > enduringSilenceTime)
                     res += L"*";
 
                 res += words[i] + L" ";

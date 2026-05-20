@@ -109,13 +109,14 @@ public:
 		vector<float> normAudio;
 
 		if (!streaming) {
-			normAudio = maxNormalize(chunk);
+			normAudio = chunk; //maxNormalize(chunk);
 		}
 		else {
 			// (TODO: test situation where chunk.size() > bufferSize)
 			rawAudioBuffer.insert(rawAudioBuffer.end(), chunk.begin(), chunk.end());
 			rawAudioBuffer.erase(rawAudioBuffer.begin(), rawAudioBuffer.begin() + chunk.size());
-			normAudio = maxNormalize(rawAudioBuffer);
+            normAudio = maxNormalize(rawAudioBuffer);
+			//normAudio = rawAudioBuffer;
 		}
 
 		vector<float> mel = computeFeatures.computeLogMel(normAudio, false, true);
@@ -149,7 +150,9 @@ public:
 		vector<bool> vadOut;
 		int numOutputs = (int)outShape[1];
 		for (int i = 0; i < numOutputs; i++) {
-			bool tmpOut = (logits[i * 2 + 0] < logits[i * 2 + 1]);
+			float p = exp(logits[i * 2 + 1]) / (exp(logits[i * 2 + 0]) + exp(logits[i * 2 + 1]));
+            // __android_log_print(ANDROID_LOG_INFO, "UHO1", "P_speech = %.2f", p);
+            bool tmpOut = (p > 0.5f); //(logits[i * 2 + 0] < logits[i * 2 + 1]);
 			vadOut.push_back(tmpOut);
 		}
 

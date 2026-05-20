@@ -134,9 +134,11 @@ public:
             timestamps = wlo.timestamps;
         }
 
-        wstring toString() {
+        wstring toString(bool removeLast = false) {
             wstring res = L"";
-            for (int i = 0; i < words.size(); i++)
+            int num = std::max((int)words.size() - (removeLast?1:0), 0);
+
+            for (int i = 0; i < num; i++)
                 res += words[i] + L" ";
             return res;
         }
