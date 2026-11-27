@@ -19,3 +19,19 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-dontoptimize
+# --- 1. Accessibility Service ---
+# The Android OS instantiates AccessibilityServices via reflection from the Manifest.
+-keep public class * extends android.accessibilityservice.AccessibilityService
+
+# --- 2. ANRWatchdog ---
+# Preserves ANRWatchdog background threads and error callbacks from being stripped.
+-keep class com.github.anrwatchdog.** { *; }
+
+# --- 3. LocalBroadcastManager ---
+# LocalBroadcastManager is part of legacy support libraries; if using standard local broadcasts,
+# standard rules apply, but ensure your custom BroadcastReceivers (if any) are kept:
+-keep class * extends android.content.BroadcastReceiver {
+    public <init>();
+}

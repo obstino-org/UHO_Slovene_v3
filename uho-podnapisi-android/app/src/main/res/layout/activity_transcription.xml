@@ -37,7 +37,7 @@
 </androidx.constraintlayout.widget.ConstraintLayout>
 -->
 
-
+<!--
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -48,7 +48,6 @@
     android:clickable="false"
     android:focusable="false"
     tools:context=".TranscriptionActivity">
-    <!--app:layout_constraintWidth_percent="0.8"-->
 
     <TextView
         android:id="@+id/textview_transcription"
@@ -66,5 +65,43 @@
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toTopOf="parent"
         />
-<!--         app:layout_constraintWidth_max="500dp" -->
+</androidx.constraintlayout.widget.ConstraintLayout>
+-->
+
+
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/main_transcription"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:layout_marginBottom="0dp"
+    android:clickable="false"
+    android:focusable="false"
+    >
+    <!--app:layout_constraintWidth_percent="0.8"-->
+
+    <!-- padding made to 16dp, previous test was 24dp but was too large -->
+    <TextView
+        android:id="@+id/textview_transcription"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/corner"
+        android:clickable="true"
+        android:focusable="true"
+        android:lines="2"
+        android:maxLines="2"
+        android:padding="16dp"
+        android:fallbackLineSpacing="false"
+        android:text="Podnapisi bodo prikazani tukaj."
+        android:textColor="@color/white"
+        android:breakStrategy="high_quality"
+        android:lineBreakWordStyle="phrase"
+        android:lineBreakStyle="strict"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintLeft_toLeftOf="parent"
+        app:layout_constraintRight_toRightOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        />
+    <!--         app:layout_constraintWidth_max="500dp" -->
 </androidx.constraintlayout.widget.ConstraintLayout>

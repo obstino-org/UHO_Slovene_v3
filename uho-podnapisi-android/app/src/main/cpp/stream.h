@@ -1,8 +1,7 @@
 // Copyright (c) obstino-org. All rights reserved.
 // Licensed under the MIT License.
 
-#ifndef UHO_STREAM_H
-#define UHO_STREAM_H
+#pragma once
 
 #include <iostream>
 #include <vector>
@@ -16,7 +15,7 @@ public:
     mutex textLock;
     mutex newAudioLock;
 
-    int vadChunkSize = 320; // 20ms
+    int vadChunkSize = 320; // 320==20ms //512;
     vector<float> audio;
 
     wstring fullText;
@@ -44,20 +43,22 @@ public:
         //textLock.lock();
         //text += _text;
         //textLock.unlock();
-        if (newFullText.length() == 0)
+        if (newFullText.length() == 0) {
+            textLock.lock();
+            fullText = L"";
+            truncFullText = L"";
+            lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
+            textLock.unlock();
             return;
+        }
 
         //newFullText = correctWstringMapping(newFullText);
 
         textLock.lock();
-
         fullText = newFullText;
-
         if(fullText.length() && fullTextCutIndex < fullText.length())
             truncFullText = fullText.substr(fullTextCutIndex);
-
         lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
-
         textLock.unlock();
     }
 
@@ -83,9 +84,7 @@ public:
         audio.clear();
         newAudioLock.unlock();
 
-        // return out;  // (12.8.2025 - removed this line)
-
-        // 12.8.2025: Added functionality to truncate 'out', so that it will be divisible by vadChunkSize
+        // Added functionality to truncate 'out', so that it will be divisible by vadChunkSize
         // if it wasn't divisible, leave remaining samples for next iteration of getNextAudioChunk
         int diff = out.size() % vadChunkSize;
         vector<float> actualOut = vector<float>(out.begin(), out.end() - diff);
@@ -107,4 +106,3 @@ public:
     MainStream(): timeASR(0.0f) { }
 };
 
-#endif //UHO_STREAM_H

@@ -1,14 +1,19 @@
 // Copyright (c) obstino-org. All rights reserved.
 // Licensed under the MIT License.
 
-#ifndef VAD_H
-#define VAD_H
+#pragma once
 
 #include <iostream>
 #include <vector>
+#include "common_io.h"
+
+#if defined(__ANDROID__)
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include "onnxruntime/onnxruntime_cxx_api.h"
+#elif defined(_WIN32)
+#include "onnxruntime_cxx_api.h"
+#endif
 
 using namespace std;
 
@@ -33,43 +38,28 @@ public:
 			state[i] = 0.0f;
 	}
 
+#if defined(__ANDROID__)
 	SileroVAD(AAssetManager *manager, string modelPath="silero_vad_opset15.onnx") {
-        __android_log_print(ANDROID_LOG_INFO, "UHO2", "Inside SileroVAD");
+#elif defined(_WIN32)
+	SileroVAD(wstring modelPath=L"silero_vad_opset15.onnx") {
+#endif
         try {
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "try1");
 			options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "try2");
 			env = Ort::Env(OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE, "vad_inference");
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "try3");
-            vector<uint8_t> modelData = readAsset(manager, (char*)modelPath.c_str());
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "try4");
+#if defined(__ANDROID__)
+			vector<uint8_t> modelData = readAsset(manager, (char*)modelPath.c_str());
+#elif defined(_WIN32)
+			vector<uint8_t> modelData = readFile(string(modelPath.begin(), modelPath.end()));
+#endif
             session = make_unique<Ort::Session>(env, modelData.data(), modelData.size(), options);
-            //session = make_unique<Ort::Session>(env, L"silero_vad_opset15.onnx", options);
 		}
 		catch (const Ort::Exception& e) {
-			std::cerr << "Error creating session: " << e.what() << std::endl;
+			//std::cerr << "Error creating session: " << e.what() << std::endl;
 		}
 
-        __android_log_print(ANDROID_LOG_INFO, "UHO2", "calling resetStates");
 		resetStates();
-        __android_log_print(ANDROID_LOG_INFO, "UHO2", "exiting");
 	}
-
-    vector<uint8_t> readAsset(AAssetManager *manager, char *assetFileName) {
-        __android_log_print(ANDROID_LOG_INFO, "UHO1", "Opening asset with name %s", assetFileName);
-        AAsset *asset = AAssetManager_open(manager, assetFileName, AASSET_MODE_BUFFER);
-        if(asset == nullptr)
-            __android_log_print(ANDROID_LOG_INFO, "UHO1", "asset is NULL");
-        else
-            __android_log_print(ANDROID_LOG_INFO, "UHO1", "asset is OK");
-
-        uint8_t *buffer = (uint8_t*)AAsset_getBuffer(asset);
-        long len = AAsset_getLength(asset);
-        vector<uint8_t> v(buffer, buffer + len);
-        AAsset_close(asset);
-        return v;
-    }
-
+	
 	float forward(vector <float>& input512) {
 		std::vector<int64_t> inputSignalShape{ 1, 512 + 64 };	// 512 for signal, plus 64 for context
 		std::vector<int64_t> inputStateShape{ 2, 1, 128 };
@@ -110,5 +100,3 @@ public:
 		return outputProbability[0];
 	}
 };
-
-#endif

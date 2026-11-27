@@ -6,21 +6,39 @@ package com.obstino.uho_izpis;
 import android.app.Application;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.res.AssetManager;
 import android.os.Build;
 import android.os.Handler;
+
+import androidx.work.Configuration;
+import androidx.work.WorkManager;
+
+import com.github.anrwatchdog.ANRWatchDog;
 
 
 public class App extends Application {
     //public static final String CHANNEL_ID = "uhoServiceChannel";
     //static Handler handler = new Handler();
 
+    private AssetManager globalAssetManager;
+
+    // Used to load the 'uho' library on application startup.
+    static {
+        System.loadLibrary("uho");
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
 
-        
+        globalAssetManager = getApplicationContext().getResources().getAssets();
 
+        new ANRWatchDog().start();
         //createNotificationChannel();
+    }
+
+    public AssetManager getAssetManager() {
+        return globalAssetManager;
     }
 
     /*

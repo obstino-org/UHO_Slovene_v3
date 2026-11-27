@@ -3,8 +3,14 @@
 
 #pragma once
 
+#if defined(__ANDROID__)
 #include "onnxruntime/onnxruntime_cxx_api.h"
+#elif defined(_WIN32)
+#include "onnxruntime_cxx_api.h"
+#endif
+
 #include "logmel_nemo.h"
+#include "common_io.h"
 #include <chrono>
 
 class NeMoVAD {
@@ -14,43 +20,35 @@ public:
 	Ort::SessionOptions options;
 	Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeCPU);
 	unique_ptr<Ort::Session> model;
-
+	
 	LogMelNeMo computeFeatures;
 
 	vector<float> rawAudioBuffer;
 	int bufferSize;
 
+#if defined(__ANDROID__)
 	NeMoVAD(AAssetManager *manager, string modelPath, float bufferSizeSeconds=5.0f): computeFeatures(manager) {
+#elif defined(_WIN32)
+	NeMoVAD(wstring modelPath, float bufferSizeSeconds=5.0f) {
+#endif
 		try {
 			options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 			env = Ort::Env(OrtLoggingLevel::ORT_LOGGING_LEVEL_ERROR, "nemo_vad_inference");
+
+#if defined(__ANDROID__)			
             vector<uint8_t> modelData = readAsset(manager, (char*)modelPath.c_str());
-            __android_log_print(ANDROID_LOG_INFO, "UHO2", "try4");
+#elif defined(_WIN32)
+			vector<uint8_t> modelData = readFile(string(modelPath.begin(), modelPath.end()));
+#endif
             model = make_unique<Ort::Session>(env, modelData.data(), modelData.size(), options);
-			//model = make_unique<Ort::Session>(env, modelPath.c_str(), options);
 		}
 		catch (const Ort::Exception& e) {
-			std::cerr << "Error creating session: " << e.what() << std::endl;
+			//std::cerr << "Error creating session: " << e.what() << std::endl;
 		}
 
 		bufferSize = (int)((float)sampleRate * bufferSizeSeconds);
 		rawAudioBuffer = vector<float>(bufferSize, 0.0f);
 	}
-
-    vector<uint8_t> readAsset(AAssetManager *manager, char *assetFileName) {
-        __android_log_print(ANDROID_LOG_INFO, "UHO1", "Opening asset with name %s", assetFileName);
-        AAsset *asset = AAssetManager_open(manager, assetFileName, AASSET_MODE_BUFFER);
-        if(asset == nullptr)
-            __android_log_print(ANDROID_LOG_INFO, "UHO1", "asset is NULL");
-        else
-            __android_log_print(ANDROID_LOG_INFO, "UHO1", "asset is OK");
-
-        uint8_t *buffer = (uint8_t*)AAsset_getBuffer(asset);
-        long len = AAsset_getLength(asset);
-        vector<uint8_t> v(buffer, buffer + len);
-        AAsset_close(asset);
-        return v;
-    }
 
 	vector<float> maxNormalize(vector<float> &audio) {
 		vector<float> out;
@@ -80,19 +78,7 @@ public:
 		int numLastSegmentsToCheck = (int)(chunkSeconds / 0.020f);
 		// clamp the value
 		numLastSegmentsToCheck = std::min((int)vadOut.size(), numLastSegmentsToCheck);
-
-        /*
-        // Debug VAD output
-        string s = "";
-        for (int i = (int)vadOut.size() - numLastSegmentsToCheck; i < (int)vadOut.size(); i++) {
-            if (vadOut[i] == true)
-                s += "1";
-            else
-                s += "0";
-        }
-        __android_log_print(ANDROID_LOG_INFO, "UHO2", "NeMoVAD: %s", s.c_str());
-         */
-
+		
         for (int i = (int)vadOut.size() - 1; i >= (int)vadOut.size() - numLastSegmentsToCheck; i--)
 		{
 			if (vadOut[i] == true) {
@@ -102,6 +88,16 @@ public:
 		}
 
 		return hasSpeech;
+	}
+
+	float softmax(float x0, float x1) {	// softmax for numerical stability
+		float maxVal = std::max(x0, x1);
+
+		float e0 = std::exp(x0 - maxVal);
+		float e1 = std::exp(x1 - maxVal);
+		float sum = e0 + e1;
+
+		return (e1 / sum);
 	}
 
 	vector<bool> forward(vector<float> chunk, bool streaming=true) {
@@ -115,7 +111,8 @@ public:
 			// (TODO: test situation where chunk.size() > bufferSize)
 			rawAudioBuffer.insert(rawAudioBuffer.end(), chunk.begin(), chunk.end());
 			rawAudioBuffer.erase(rawAudioBuffer.begin(), rawAudioBuffer.begin() + chunk.size());
-			normAudio = rawAudioBuffer; //maxNormalize(rawAudioBuffer);
+            normAudio = maxNormalize(rawAudioBuffer);
+			//normAudio = rawAudioBuffer;
 		}
 
 		vector<float> mel = computeFeatures.computeLogMel(normAudio, false, true);
@@ -149,7 +146,10 @@ public:
 		vector<bool> vadOut;
 		int numOutputs = (int)outShape[1];
 		for (int i = 0; i < numOutputs; i++) {
-			bool tmpOut = (logits[i * 2 + 0] < logits[i * 2 + 1]);
+			//float p = exp(logits[i * 2 + 1]) / (exp(logits[i * 2 + 0]) + exp(logits[i * 2 + 1]));
+			float p = softmax(logits[i * 2 + 0], logits[i * 2 + 1]);
+             //__android_log_print(ANDROID_LOG_INFO, LOG_TAG, "P_speech = %.2f", p);
+            bool tmpOut = (p > 0.5f); //(logits[i * 2 + 0] < logits[i * 2 + 1]);
 			vadOut.push_back(tmpOut);
 		}
 

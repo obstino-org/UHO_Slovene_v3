@@ -27,8 +27,8 @@ android {
         applicationId 'com.obstino.uho_podnapisi'
         minSdk 29   // MediaProjection audio capture was introduced in API level 29
         targetSdk 36
-        versionCode 9
-        versionName "3.1.2"
+        versionCode 13
+        versionName "Update (november 2026)"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
@@ -46,7 +46,7 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
@@ -76,6 +76,7 @@ android {
 
 dependencies {
 
+    implementation 'androidx.activity:activity-ktx:1.13.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.9.0' // before upgrading, verify MainActivity snackbar functionality
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
@@ -85,6 +86,8 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
+    implementation "com.google.android.play:asset-delivery:2.3.0"
+    implementation 'com.google.guava:guava:33.6.0-android'
 
     implementation 'com.github.anrwatchdog:anrwatchdog:1.4.0'
 

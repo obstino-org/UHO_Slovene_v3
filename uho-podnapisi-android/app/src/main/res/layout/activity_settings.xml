@@ -59,7 +59,7 @@
             android:id="@+id/radiobutton_small"
             android:buttonTint="@color/white"
             android:textColor="@color/white"
-            android:textSize="10sp"
+            android:textSize="14sp"
             android:text="Aa"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -69,7 +69,7 @@
             android:id="@+id/radiobutton_normal"
             android:buttonTint="@color/white"
             android:textColor="@color/white"
-            android:textSize="14sp"
+            android:textSize="18sp"
             android:text="Aa"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
@@ -78,7 +78,7 @@
             android:id="@+id/radiobutton_medium"
             android:buttonTint="@color/white"
             android:textColor="@color/white"
-            android:textSize="20sp"
+            android:textSize="24sp"
             android:text="Aa"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
@@ -87,7 +87,7 @@
             android:id="@+id/radiobutton_large"
             android:buttonTint="@color/white"
             android:textColor="@color/white"
-            android:textSize="30sp"
+            android:textSize="32sp"
             android:text="Aa"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>

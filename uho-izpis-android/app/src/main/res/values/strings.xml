@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">UHO izpis</string>
     <string name="privacy"><a href="https://obstino.org/uho_izpis/privacy.html">Politika zasebnosti</a></string>
+    <string name="donate">https://www.obstino.org/uho_izpis/donate.php</string>
 </resources>

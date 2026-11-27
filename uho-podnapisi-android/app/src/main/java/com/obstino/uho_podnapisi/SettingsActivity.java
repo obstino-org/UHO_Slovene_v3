@@ -4,6 +4,7 @@
 package com.obstino.uho_podnapisi;
 
 import static com.obstino.uho_podnapisi.MainActivity.isAccessibilityServiceEnabled;
+import static com.obstino.uho_podnapisi.MainActivity.isAccessibilityServiceRunning;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -25,7 +26,7 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 //import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 public class SettingsActivity extends AppCompatActivity {
-    static int [] fontSizes = { 10, 15, 20, 30 };
+    static int [] fontSizes = { 14, 18, 24, 32 };
     static int defaultFontSetting = 1; // Accepted values 0 (small), 1 (normal), 2 (medium), 3 (large)
     //static boolean defaultUseMicrophone = false;
     static int numLinesSmall = 2;
@@ -46,7 +47,7 @@ public class SettingsActivity extends AppCompatActivity {
         //EdgeToEdge.enable(this);
         setContentView(R.layout.activity_settings);
 
-        prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        prefs = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
 
         Toolbar toolbar = (Toolbar) findViewById(R.id.toolbar_settings);
         toolbar.setNavigationOnClickListener(new View.OnClickListener() {
@@ -137,10 +138,16 @@ public class SettingsActivity extends AppCompatActivity {
                                 "Ali ste prepričani, da želite aplikacijo popolnoma izklopiti?\n" +
                                 "V takšnem primeru bo jo ob prihodnjem zagonu potrebno v nastavitvah za dostopnost ponovno omogočiti.")
                         .setPositiveButton("Da", (dialog, which) -> {
-                            Log.i("UHO_Settings", "Full shutdown triggered");
-                            sendBroadcastMessage(MainActivity.MSG_FORCESTOP);
-                            setResult(MainActivity.RESULT_EXIT);
-                            finish();
+                            Log.i(App.TAG, "Full shutdown triggered");
+                            if(isAccessibilityServiceRunning() && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
+                                Log.i(App.TAG, "Inside SettingsActivity sending MSG_FORCESTOP");
+                                sendBroadcastMessage(MainActivity.MSG_FORCESTOP);
+                            }
+                            else {
+                                Log.i(App.TAG, "Inside SettingsActivity returning RESULT_EXIT");
+                                setResult(MainActivity.RESULT_EXIT);
+                                finish();
+                            }
                         })
                         .setNegativeButton("Ne", (dialog, which) -> {
                             // Stay in parent activity
@@ -151,9 +158,8 @@ public class SettingsActivity extends AppCompatActivity {
         });
     }
 
-    // TODO MAKE STATIC
     void sendBroadcastMessage(int msg) {
-        if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+        if(!isAccessibilityServiceRunning() || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             return;
 
         //Intent serviceIntent = new Intent(getApplicationContext(), MainService.class);
@@ -162,6 +168,6 @@ public class SettingsActivity extends AppCompatActivity {
         Intent intent = new Intent(MainService.BROADCAST_EVENT_NAME);
         intent.putExtra("msg", msg);
         //intent.setPackage(getPackageName());
-        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+        LocalBroadcastManager.getInstance(getApplicationContext()).sendBroadcast(intent);
     }
 }

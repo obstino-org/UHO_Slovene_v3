@@ -5,67 +5,43 @@ package com.obstino.uho_izpis;
 
 import static android.text.Html.FROM_HTML_MODE_COMPACT;
 
-import static java.lang.Math.ceil;
-
 import androidx.activity.EdgeToEdge;
-import androidx.activity.SystemBarStyle;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
+import androidx.core.text.HtmlCompat;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.lifecycle.LifecycleOwner;
-import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
-import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import android.Manifest;
 import android.app.AlertDialog;
-import android.content.BroadcastReceiver;
-import android.content.ComponentName;
-import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.AssetManager;
 import android.content.res.Configuration;
-import android.media.AudioAttributes;
-import android.media.AudioFormat;
-import android.media.AudioPlaybackCaptureConfiguration;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
 import android.provider.Settings;
 import android.text.Html;
-import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.util.Log;
-import android.util.TypedValue;
-import android.view.OrientationEventListener;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.widget.Button;
 
-import android.media.projection.MediaProjectionManager;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.google.android.gms.tasks.OnCompleteListener;
 import com.google.android.gms.tasks.Task;
@@ -76,16 +52,86 @@ import com.google.android.play.core.review.ReviewManagerFactory;
 import com.google.android.play.core.review.model.ReviewErrorCode;
 import com.obstino.uho_izpis.databinding.ActivityMainBinding;
 
-import java.util.Arrays;
-import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
+import org.json.JSONObject;
+
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
+    static String PREFS_NAME = "PREFS_UHO_Izpis";
+    static String DEFAULT_CHOSEN_ASSET = "my_ai_pack";
+
+    static enum TokenizerType {
+        none,
+        RoBERTa,
+        BERT,
+    };
+
+    static class LanguageInfo {
+        String listviewText;
+        String assetName;
+        String asrModelPath;
+        String asrVocabPath;
+        String pncModelPath;
+        String pncVocabPath;
+        boolean installTime;
+        boolean isConformer;
+        float timeBias;
+        boolean unspacedText;
+        boolean punctuate;
+        TokenizerType pncTokType;
+        char[] pncSymbols;
+        boolean pncUseCapitalLetters;
+        boolean suppressTokens;
+
+        LanguageInfo(
+                String listviewText,
+                String assetName,
+                String asrModelPath,
+                String asrVocabPath,
+                String pncModelPath,
+                String pncVocabPath,
+                boolean installTime,
+                boolean isConformer,
+                float timeBias,
+                boolean unspacedText,
+                boolean punctuate,
+                TokenizerType pncTokType,
+                char[] pncSymbols,
+                boolean pncUseCapitalLetters,
+                boolean suppressTokens
+        )
+        {
+            this.listviewText = listviewText;
+            this.assetName = assetName;
+            this.asrModelPath = asrModelPath;
+            this.asrVocabPath = asrVocabPath;
+            this.pncModelPath = pncModelPath;
+            this.pncVocabPath = pncVocabPath;
+            this.installTime = installTime;
+            this.isConformer = isConformer;
+            this.timeBias = timeBias;
+            this.unspacedText = unspacedText;
+            this.punctuate = punctuate;
+            this.pncTokType = pncTokType;
+            this.pncSymbols = pncSymbols;
+            this.pncUseCapitalLetters = pncUseCapitalLetters;
+            this.suppressTokens = suppressTokens;
+        }
+    };
+
+    static List<LanguageInfo> langInfo = List.of(
+            new LanguageInfo("Slovenian (sl-SI)", "my_ai_pack", "v2.onnx", "tokens.txt", "nlp_tc_pc.int8.onnx", "sloberta_vocab.txt", true, true, 0f, false, true, TokenizerType.RoBERTa, new char[] {'\0', '!', ',', '.', '?'}, true, true)
+    );
+
     MainViewModel viewModel;
 
     WebView webview;
     Double fontSizeEm = 2.0;
+    Double fontSizeStep = 0.2;
+    Double minFontSize = 1.0;
     Integer numLinesBottomScroll = 3;   // when we're at most 3 lines before bottom of page, autoscroll down
+
+    boolean changedFontUpdate = false;
 
     String backgroundColorLight = "#ffffff";
     String textColorErrorLight = "red";
@@ -97,10 +143,12 @@ public class MainActivity extends AppCompatActivity {
     String textColorInitDark = "lightgray";
     String textColorSpeechDark = "white";
 
+    /*
     // Used to load the 'uho' library on application startup.
     static {
         System.loadLibrary("uho");
     }
+     */
 
     private ActivityMainBinding binding;
     final int REQUEST_PERMISSION_MICROPHONE = 100;
@@ -109,7 +157,7 @@ public class MainActivity extends AppCompatActivity {
     static final int MSG_STARTED = 1;
     static final int MSG_STARTERROR = 2;
 
-    String MY_PREFS_NAME = "UhoSharedPreferences";
+    boolean isTouchActive;
 
     String getInitColor() {
         return darkModeEnabled?textColorInitDark:textColorInitLight;
@@ -131,16 +179,15 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        if (!isTaskRoot()) {    // (source: https://stackoverflow.com/a/16447508)
-            // Android launched another instance of the root activity into an existing task
-            //  so just quietly finish and go away, dropping the user back into the activity
-            //  at the top of the stack (ie: the last state of this task)
-            finish();
-            return;
-        }
+        setContentView(R.layout.activity_main);
 
-        binding = ActivityMainBinding.inflate(getLayoutInflater());
-        setContentView(binding.getRoot());
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+
+        if(!prefs.getBoolean("enableExperimental", false)) {
+            SharedPreferences.Editor ed = prefs.edit();
+            ed.putBoolean("enableExperimental", true);
+            ed.apply();
+        }
 
         initialChangeDarkModeState();
         /*
@@ -149,17 +196,46 @@ public class MainActivity extends AppCompatActivity {
         if (getTheme().resolveAttribute(android.R.attr.actionBarSize, tv, true))
         {
             int actionBarHeight = TypedValue.complexToDimensionPixelSize(tv.data,getResources().getDisplayMetrics());
-            //Log.i("UHO1", String.format("actionBarHeight = %d", actionBarHeight));
+            //Log.i("UHO_Izpis", String.format("actionBarHeight = %d", actionBarHeight));
             findViewById(R.id.textview_tmp).setPadding(0, actionBarHeight, 0, 0);
         }*/
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        Toolbar toolbar = (Toolbar) findViewById(R.id.main_toolbar);
+        toolbar.setNavigationOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                //onBackPressed();
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        });
+
+        // Set zoom in zoom out functionality
+        findViewById(R.id.button_font_plus).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fontSizeEm += fontSizeStep;
+                changedFontUpdate = true;
+            }
+        });
+
+        findViewById(R.id.button_font_minus).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fontSizeEm -= fontSizeStep;
+                if(fontSizeEm < minFontSize)
+                    fontSizeEm = minFontSize;
+
+                changedFontUpdate = true;
+            }
+        });
+
         // Set donate button functionality
         findViewById(R.id.button_donate).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Uri uri = Uri.parse("https://www.obstino.org/uho_izpis/donate.php");
+                Uri uri = Uri.parse(getString(R.string.donate));
                 Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                 startActivity(intent);
             }
@@ -171,31 +247,46 @@ public class MainActivity extends AppCompatActivity {
         webview = findViewById(R.id.webview);
         //webview.setWebViewClient(new WebViewClient());
         //webview.setWebChromeClient(new WebChromeClient());
-        webview.getSettings().setJavaScriptEnabled(true);
+
+        WebSettings settings = webview.getSettings();
+        settings.setJavaScriptEnabled(true); // If required
+        // added on 3.9.2026
+        settings.setSupportZoom(false);//true);
+        settings.setBuiltInZoomControls(false);//true);
+        settings.setDisplayZoomControls(false); // Hide onscreen +/- buttons
+        //settings.setUseWideViewPort(true);
+        //settings.setLoadWithOverviewMode(false);
+        //webview.setFocusable(true);
+        //webview.setFocusableInTouchMode(true);
+        //webview.requestFocus(View.FOCUS_DOWN);
+        // -----------------------
+
         webview.setVerticalScrollBarEnabled(true);
+        initializeWebview();
 
         ((TextView)findViewById(R.id.textview_privacy)).setMovementMethod(LinkMovementMethod.getInstance());
 
-        parseNewText("Tukaj bo prikazano besedilo govora.", getInitColor());
+        parseNewText("Tukaj bo prikazano besedilo govora.", getInitColor(), true);
 
         viewModel = new ViewModelProvider(this).get(MainViewModel.class);
         viewModel.setContext(getApplicationContext());
+        viewModel.setApplication(getApplication());
         viewModel.initLifecycle(getLifecycle());
         viewModel.setMainCallback(new MainViewModel.MainCallback() {
             @Override
             public void onReceiveMessage(int msg) {
-                Log.i("UHO1", "Message: " + msg);
+                Log.i("UHO_Izpis", "Message: " + msg);
                 switch (msg) {
                     case MSG_LOADING:
-                        parseNewText("Nalaganje, prosim počakajte...", getInitColor());
+                        parseNewText("Nalaganje, prosim počakajte...", getInitColor(), true);
                         break;
 
                     case MSG_STARTED:
-                        parseNewText("Lahko pričnete z govorom.", getInitColor());
+                        parseNewText("Lahko pričnete z govorom.", getInitColor(), true);
                         break;
 
                     case MSG_STARTERROR:
-                        parseNewText("Napaka pri zagonu.", getErrorColor());
+                        parseNewText("Napaka pri zagonu.", getErrorColor(), true);
                         break;
                 }
             }
@@ -208,8 +299,9 @@ public class MainActivity extends AppCompatActivity {
 
                 onNewTextHandler(text, (float)elapsedSeconds);
                 //incFullText = text;
-                parseNewText(incFullText, getSpeechColor());
-                Log.i("UHO1", "parseNewText");
+                parseNewText(incFullText, getSpeechColor(), changedFontUpdate);
+                changedFontUpdate = false;
+                Log.i("UHO_Izpis", "parseNewText");
             }
         });
 
@@ -230,9 +322,8 @@ public class MainActivity extends AppCompatActivity {
         float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
         float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
-        //Log.i("UHO4", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
-        //Log.i("UHO4", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
-
+        //Log.i("UHO_Izpis", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        //Log.i("UHO_Izpis", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
         newLen = fullText.length();
         if (newLen < prevLen) {
             prevLen = newLen;
@@ -248,22 +339,29 @@ public class MainActivity extends AppCompatActivity {
             //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
             secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
             lettersPerSec = 1.0f / secondsPerLetter;
-            Log.i("UHO4", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            Log.i("UHO_Izpis", String.format("lettersPerSec = %.3f\n", lettersPerSec));
             prevLettersPerSec = lettersPerSec;
         }
 
         //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
         float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        Log.i("UHO4", "letterIncrement = " + letterIncrement);
+        Log.i("UHO_Izpis", "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
 
+
+        // additional code to account for screen orientation changes (prevents incremental display of old text)
+        if(prevLen == 0) {
+            prevLen = newLen;
+            endIndex = newLen;
+        }
+        
         if (endIndex >= (float)prevLen) {
             prevLen = newLen;
         }
-        Log.i("UHO4", "endIndex = " + endIndex);
-        Log.i("UHO4", "prevLen=" + prevLen + "  newLen=" + newLen);
-
+        Log.i("UHO_Izpis", "endIndex = " + endIndex);
+        Log.i("UHO_Izpis", "prevLen=" + prevLen + "  newLen=" + newLen);
+        
         endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
 
         int tmp = (int)endIndex;
@@ -277,8 +375,8 @@ public class MainActivity extends AppCompatActivity {
         float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
         float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
-        Log.i("UHO1", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
-        Log.i("UHO1", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+        Log.i("UHO_Izpis", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        Log.i("UHO_Izpis", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
 
         newLen = fullText.length();
         if (newLen < prevLen) {
@@ -288,7 +386,7 @@ public class MainActivity extends AppCompatActivity {
 
         float lettersPerSec;
         if (newLen == prevLen) {
-            Log.i("UHO1", String.format("newLen = prevLen\n", timeElapsedSeconds));
+            Log.i("UHO_Izpis", String.format("newLen = prevLen\n", timeElapsedSeconds));
             lettersPerSec = maxLettersPerSecond;
         }
         else {
@@ -296,12 +394,12 @@ public class MainActivity extends AppCompatActivity {
             //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
             secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
             lettersPerSec = 1.0f / secondsPerLetter;
-            Log.i("UHO1", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            Log.i("UHO_Izpis", String.format("lettersPerSec = %.3f\n", lettersPerSec));
         }
 
         //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
         float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        //Log.i("UHO1", "letterIncrement = " + letterIncrement);
+        //Log.i("UHO_Izpis", "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
         if (endIndex >= (float)newLen) {
@@ -336,15 +434,33 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        Log.i("UHO_Izpis", "[MainActivity] onDestroy called");
         super.onDestroy();
         viewModel.setMainCallback(null);
+
+        if (webview != null) {  // (webview de-init suggested by 'gpt')
+            // Step 1: Remove from the XML parent layout
+            ViewGroup parent = (ViewGroup) webview.getParent();
+            if (parent != null) {
+                parent.removeView(webview);
+            }
+
+            // Step 2: Clear touch listeners & callbacks
+            webview.setOnTouchListener(null);
+            webview.stopLoading();
+            webview.clearHistory();
+            webview.removeAllViews();
+
+            // Step 3: Destroy
+            webview.destroy();
+        }
     }
 
     void conditionallyShowAppReviewDialog() {
         int showFrequency = 5;
 
         SharedPreferences prefs;
-        prefs = getSharedPreferences(MY_PREFS_NAME, MODE_PRIVATE);
+        prefs = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
 
         int runCount = prefs.getInt("runCount", 0);
         runCount++;
@@ -356,13 +472,13 @@ public class MainActivity extends AppCompatActivity {
         if(runCount == 10) {
             AlertDialog.Builder dlgAlert  = new AlertDialog.Builder(MainActivity.this);
             dlgAlert.setMessage(
-                    Html.fromHtml(
+                    HtmlCompat.fromHtml( //Html.fromHtml(
                             "Pozdravljeni! :) Izgleda, da ste aplikacijo UHO uporabljali že večkrat.<br>" +
                                     "V svojem razpoložljivem času razvijam aplikacije in naprave za osebe s posebnimi potrebami.<br>" +
                                     "Zelo bi mi pomagali, če bi lahko moje delo podprli z <b>donacijo</b>, prav vsak prispevek je dobrodošel!<br><br>" +
                                     "Hvala, da uporabljate aplikacijo!<br>" +
                                     "Blaž Kovačič, avtor aplikacije UHO",
-                            FROM_HTML_MODE_COMPACT
+                            HtmlCompat.FROM_HTML_MODE_COMPACT
                     )
             );
 
@@ -376,7 +492,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if((runCount % showFrequency) == 0) {
-            Log.i("UHO1", "Launching review dialog");
+            Log.i("UHO_Izpis", "Launching review dialog");
             ReviewManager manager = ReviewManagerFactory.create(this);
 
             Task<ReviewInfo> request = manager.requestReviewFlow();
@@ -399,12 +515,17 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /*
     String prevText = "";
-    void parseNewText(String newText, String fontColor) {
-        if(newText == null || newText.isEmpty() || prevText.equals(newText))
+    void parseNewText(String newText, String fontColor, boolean forceUpdate) {
+        if(newText == null || newText.isEmpty() || (prevText.equals(newText) && !forceUpdate))
             return;
         prevText = newText;
 
+        newText = newText.replace("*!", "!</br></br>");
+        newText = newText.replace("*,", ",</br></br>");
+        newText = newText.replace("*.", ".</br></br>");
+        newText = newText.replace("*?", "?</br></br>");
         newText = newText.replace("*", "</br></br>");
 
         String bodyStyle = "<body style='background-color:" + getBackgroundColor() + "'>";
@@ -441,13 +562,188 @@ public class MainActivity extends AppCompatActivity {
                 webview.evaluateJavascript(js1, null);
             }
         });
+    }*/
+
+    void initializeWebview() {
+        String bodyStyle = "<body style='background-color:" + getBackgroundColor() + "'>";
+        String htmlContent =
+                "<html><head>" +
+                "<meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'>" +
+                "<meta charset='utf-8'/></head>" +
+                bodyStyle +
+                "<p id='content'></p></body></html>";
+
+        String js = "document.open();\n" +
+                "document.write(\"" + htmlContent + "\");\n" +
+                "document.close();\n";
+
+        webview.setOnTouchListener(new View.OnTouchListener() {
+            float dhPrev = -1.0f;
+            boolean multiTouch = false;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                int action = event.getActionMasked();
+                int pointerCount = event.getPointerCount();
+
+                switch (action) {
+                    case MotionEvent.ACTION_DOWN:
+                    case MotionEvent.ACTION_MOVE:
+                        isTouchActive = true;
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        isTouchActive = false;
+                        break;
+                }
+
+                if(pointerCount == 2) {
+                    float dx = event.getX(0) - event.getX(1);
+                    float dy = event.getY(0) - event.getY(1);
+                    float dh = (float)Math.hypot(dx, dy);
+
+                    if(action == MotionEvent.ACTION_MOVE) {
+                        if(dhPrev > 0.0f) {
+                            float scaleFactor = dh / dhPrev;
+                            precisionOnScale(scaleFactor);
+                        }
+                    }
+                    dhPrev = dh;
+                    //scaleGestureDetector.onTouchEvent(motionEvent);
+                    //onTouchPinch(motionEvent);
+                    //Log.i("UHO_Izpis", String.format("pinchFactor = %.2f", pinchFactor));
+                }
+
+
+                if(action == MotionEvent.ACTION_POINTER_DOWN && pointerCount >= 2) {
+                    if(!multiTouch) {
+                        multiTouch = true;
+
+                        MotionEvent cancelEvent = MotionEvent.obtain(
+                                event.getDownTime(),
+                                event.getEventTime(),
+                                MotionEvent.ACTION_CANCEL,
+                                event.getX(),
+                                event.getY(),
+                                0);
+
+                        v.dispatchTouchEvent(cancelEvent);
+                        cancelEvent.recycle();
+                    }
+                }
+
+                if(action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP)
+                    multiTouch = false;
+
+                if(multiTouch || pointerCount >= 2)
+                    return true;
+                else
+                    return false; // Return false to allow normal touch/scroll events to proceed
+            }
+
+            float scaleAtUpdateFont = 1.0f;
+            float increaseScaleUpdate = 1.15f;//1.2f;    // bigger value means more textview zoom needed to change font
+            float decreaseScaleUpdate = 0.85f;//0.8f;
+
+            public void precisionOnScale(float scale) {
+                Log.i("UHO_Izpis", String.format("Scale factor %.5f detected", scale));
+
+                scaleAtUpdateFont = scaleAtUpdateFont * scale;
+                if(scaleAtUpdateFont >= increaseScaleUpdate) {
+                    //updateFont(true);
+                    fontSizeEm += fontSizeStep;
+                    changedFontUpdate = true;
+
+                    scaleAtUpdateFont = 1.0f;
+                } else if(scaleAtUpdateFont <= decreaseScaleUpdate){
+                    fontSizeEm -= fontSizeStep;
+                    if(fontSizeEm < minFontSize)
+                        fontSizeEm = minFontSize;
+
+                    changedFontUpdate = true;
+
+                    scaleAtUpdateFont = 1.0f;
+                }
+            }
+        });
+
+        webview.loadUrl("about:blank"); // CRUCIAL, without this it may not work
+
+        webview.post(new Runnable() {
+            @Override
+            public void run() {
+                webview.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    String prevText = "";
+    String prevColor = "black";
+    void parseNewText(String newText, String fontColor, boolean forceUpdate) {
+        /*if(newText == null || newText.isEmpty() || (prevText.equals(newText) && !forceUpdate))
+            return;
+        prevText = newText;*/
+        if(prevText.equals(newText) && !forceUpdate)
+            return;
+        if(newText == null || newText.isEmpty()) {
+            newText = prevText;
+            fontColor = prevColor;
+        }
+        prevText = newText;
+        prevColor = fontColor;
+
+        newText = newText.replace("*!", "!\n\n");
+        newText = newText.replace("*,", ",\n\n");
+        newText = newText.replace("*.", ".\n\n");
+        newText = newText.replace("*?", "?\n\n");
+        newText = newText.replace("*¿", "¿\n\n");
+        newText = newText.replace("*।", "।\n\n");
+        newText = newText.replace("*", "\n\n");
+
+        boolean updateText = forceUpdate || !isTouchActive;
+
+        String tmp =
+                "document.body.style.backgroundColor = '"+ getBackgroundColor() + "';" +
+                "var p = document.getElementById('content');" +
+                "p.style.whiteSpace = 'pre-wrap';" +
+                "p.style.color = '" + fontColor + "';" +
+                "p.style.fontSize = '" + fontSizeEm.toString() + "em';" +
+                "p.innerText = " + JSONObject.quote(newText) + ";";
+
+        String js1 =
+                "function emToPixelsQuick(emValue) {\n" +
+                        "return emValue * parseFloat(getComputedStyle(document.body).fontSize);\n" +
+                "}\n" +
+                "\n" +
+                "function updateGUI() {\n" +
+                "if(window.getSelection().toString().length === 0 && " + (updateText?"1":"0") + ") {\n" +
+                "var pos = window.innerHeight + window.scrollY;\n" +
+                "var max = document.body.scrollHeight;\n" +
+                tmp +
+                "var lineHeight = 1.2 * emToPixelsQuick(" + fontSizeEm.toString() + ");\n" +
+                "if(pos >= (max - " + numLinesBottomScroll.toString() + "*lineHeight))\n" +
+                "window.scrollTo({ top: max, behavior: 'smooth' });\n" +
+                "}\n" +
+                "}\n" +
+                "if(window.getSelection().toString().length === 0 && " + (updateText?"1":"0") + ") {\n" +
+                "updateGUI();\n" +
+                "} else {\n" +
+                "document.addEventListener(\"selectionchange\", function myOnSel() { updateGUI(); document.removeEventListener(\"selectionchange\", myOnSel);\n });\n" +
+                "}\n";
+
+        webview.post(new Runnable() {
+            @Override
+            public void run() {
+                webview.evaluateJavascript(js1, null);
+            }
+        });
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         // this callback gets called after requesting microphone permission
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        Log.i("UHO1", String.format("Inside onRequestPermissionsResult with code %d", requestCode));
+        Log.i("UHO_Izpis", String.format("Inside onRequestPermissionsResult with code %d", requestCode));
 
         if(grantResults[0] == PackageManager.PERMISSION_GRANTED)
             runSpeechRecognition();
@@ -463,7 +759,7 @@ public class MainActivity extends AppCompatActivity {
 
     boolean hasMicrophonePermission() {
         if(ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            Log.i("UHO1", "Microphone permission already granted");
+            Log.i("UHO_Izpis", "Microphone permission already granted");
             return true;
         }
 
@@ -506,7 +802,7 @@ public class MainActivity extends AppCompatActivity {
         dlgAlert.setPositiveButton("Vredu", new DialogInterface.OnClickListener() {
             @Override
             public void onClick(DialogInterface dialog, int which) {
-                Log.i("UHO1", "Requesting record audio permission");
+                Log.i("UHO_Izpis", "Requesting record audio permission");
                 if(showSettings)
                     openSettings();
                 else

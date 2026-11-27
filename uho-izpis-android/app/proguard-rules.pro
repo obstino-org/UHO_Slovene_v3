@@ -19,3 +19,20 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-dontoptimize
+-keep class android.webkit.** { *; }
+
+# consider -keep class your.package.** { *; } ?
+
+# Kotlin
+-keep class kotlin.Metadata { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+
+# ViewModel
+-keep class com.obstino.uho_izpis.MainViewModel { *; }
+
+# WebView JS bridge, only if used
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
