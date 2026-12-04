@@ -148,7 +148,7 @@ public:
 		for (int i = 0; i < numOutputs; i++) {
 			//float p = exp(logits[i * 2 + 1]) / (exp(logits[i * 2 + 0]) + exp(logits[i * 2 + 1]));
 			float p = softmax(logits[i * 2 + 0], logits[i * 2 + 1]);
-             //__android_log_print(ANDROID_LOG_INFO, "UHO_Izpis", "P_speech = %.2f", p);
+            // __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "P_speech = %.2f", p);
             bool tmpOut = (p > 0.5f); //(logits[i * 2 + 0] < logits[i * 2 + 1]);
 			vadOut.push_back(tmpOut);
 		}

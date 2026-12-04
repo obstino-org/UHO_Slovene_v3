@@ -27,8 +27,8 @@ android {
         applicationId 'com.obstino.uho_izpis'
         minSdk 23 //27
         targetSdk 36
-        versionCode 10  // not yet on Play Store
-        versionName "Build 10"
+        versionCode 11
+        versionName "Build 11"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 

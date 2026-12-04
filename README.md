@@ -8,7 +8,7 @@ It was developed under *Obstino - Assistive Technology Development Association*.
 **Learn more and get the app**: <https://www.obstino.org/uho>
 
 *Click to watch* the Android app in action:  
-<a href="https://www.youtube.com/watch?v=J8FkkQMNSdc&list=PLNBBAqfM9L9f5DrWbN-Oz_rKt9RkROAe0">
+<a href="https://www.youtube.com/watch?v=xRZzdZmGyvw&list=PLD5QkNSblBa0">
   <img src="demo.png" width="80%" alt="Watch UHO Android in action">
 </a>
 
@@ -29,20 +29,23 @@ The Android Studio used was *"Android Studio Otter 2 Feature Drop | 2025.2.2"*
 Compiling and running the app requires a special approach, because the app uses "AI packs" to store speech recognition and related AI models/assets. AI packs are in use because otherwise an app's size would be too big to put on Google Play store.
 
 You have 2 options on **how to compile and run the app**:
-1. *(easy: for testing outside Play Store)* Get the assets (look under Releases in this repository) and copy them to *"uho-\*-android\app\src\main\assets"* and delete *"uho-\*-android\my_ai_pack"* folder. This method will allow you to directly Run the app from Android studio. However if you create signed bundle this way, it won't be appropriate for Play Store because of too large of a size (in such a case use method 2)
-2. *(multi-step: make a version ready for Play Store)* Get the assets (look under Releases in this repository) and copy them to *"uho-\*-android\my_ai_pack\src\main\assets"*. In such a case, delete *"uho-\*-android\app\src\main\assets"* folder. Then refer to *"COMPILE_ADB_UHO.txt"* file on how to compile and run the app.
+1. *(easy: for testing outside Play Store)* Get the assets (look under Releases in this repository) and copy files from *my_ai_pack\src\main\assets* to *"uho-\*-android\app\src\main\assets"* and delete *"uho-\*-android\my_ai_pack"* folder. This method will allow you to directly Run the app from Android studio. However if you create signed bundle this way, it won't be appropriate for Play Store because of too large of a size (in such a case use method 2)
+2. *(multi-step: make a version ready for Play Store)* Get the assets (look under Releases in this repository) and copy the 'my_ai_pack' folder to UHO app base folder. In such a case, delete *"uho-\*-android\app\src\main\assets"* folder. Then refer to *"COMPILE_ADB_UHO.txt"* file on how to compile and run the app.
 
 ### Important notes on UHO for Windows:
 
-Environment used was *"Microsoft Visual Studio Enterprise 2019, Version 16.11.26"*
+Development environment used was *"Microsoft Visual Studio Community 2022 (64-bit) - Version 17.14.40"* whereas libraries were previously compiled using VS 2019.
 
-lib files are included in *"uho-windows/lib"*
+In order to compile, [download this zip file](TODO) that contains all the runtime dependencies.
 
-dll files are included in *"uho-windows/dependencies"*, which include VC++ Redistributable dependencies (alternative is that you install VC++ Redistributable). **All of these dlls should be put into same folder as UHO executable**.
+Compile-time dependencies are already contained within the source code directories when you clone the repository, namely `/uho-windows/libs` which contain relevant .lib files.
 
-Important note: We must use PortAudio with WASAPI loopback enabled (otherwise can't record speaker output audio)
+ONNX runtime used is 1.19.2
 
-Assets under Releases in this repository should be included in same folder as the compiled UHO Windows executable.
+PortAudio version used implements WASAPI loopback, and can be obtained on https://github.com/PortAudio/portaudio/tree/5d01510dc907c1791a4945c9bc4dd6d403c9a410.<br>
+It was compiled using: `make .. -G "Visual Studio 16 2019" -A x64 -DPA_USE_WASAPI=ON -DPA_USE_WDMKS=ON -DPA_USE_WMME=ON -DPA_USE_DS=ON && cmake --build . --config Release`
+
+For file download, curl 8.18.0 is used and compiled using `cmake .. -G "Visual Studio 16 2019" -A x64 -DCURL_USE_LIBPSL=OFF -DCURL_ENABLE_SSL=ON -DCURL_USE_SCHANNEL=ON && cmake --build . --config Release`
 
 ### Other notebooks in this repo:
 

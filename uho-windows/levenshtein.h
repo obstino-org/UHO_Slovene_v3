@@ -44,16 +44,16 @@ float levenshteinDist(wstring word1, wstring word2) {
             // b = the left adjacent value plus 1: verif[i][j - 1] + 1
             // c = the upper left adjacent value plus the modification cost: verif[i - 1][j - 1] + cost
             verif[i][j] = min(
-                min(verif[i - 1][j] + 1, verif[i][j - 1] + 1),
-                verif[i - 1][j - 1] + cost
+                    min(verif[i - 1][j] + 1, verif[i][j - 1] + 1),
+                    verif[i - 1][j - 1] + cost
             );
         }
     }
 
     // The last position of the matrix will contain the Levenshtein distance.
     float d = (float)verif[size1][size2];
-	
-	// Add at least 1.0f to levDist to give it less weight
+
+    // Add at least 1.0f to levDist to give it less weight
     // because otherwise levDist=0 could remove effect of dtwDist.
     // That was found to lead to errors in optimalShift being set to 0
     // and resulting word repeats might happen.
@@ -61,3 +61,4 @@ float levenshteinDist(wstring word1, wstring word2) {
     return d_norm;
     //return (float)verif[size1][size2];
 }
+

@@ -1,10 +1,16 @@
-﻿// Copyright (c) obstino-org. All rights reserved.
-// Licensed under the MIT License
+// Copyright (c) obstino-org. All rights reserved.
+// Licensed under the MIT License.
 
 #pragma once
 
+#if defined(__ANDROID__)
+#include "onnxruntime/onnxruntime_cxx_api.h"
+#elif defined(_WIN32)
 #include "onnxruntime_cxx_api.h"
+#endif
+
 #include "logmel_nemo.h"
+#include "common_io.h"
 #include <chrono>
 
 class NeMoVAD {
@@ -14,51 +20,34 @@ public:
 	Ort::SessionOptions options;
 	Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeCPU);
 	unique_ptr<Ort::Session> model;
-
+	
 	LogMelNeMo computeFeatures;
 
 	vector<float> rawAudioBuffer;
 	int bufferSize;
 
+#if defined(__ANDROID__)
+	NeMoVAD(AAssetManager *manager, string modelPath, float bufferSizeSeconds=5.0f): computeFeatures(manager) {
+#elif defined(_WIN32)
 	NeMoVAD(wstring modelPath, float bufferSizeSeconds=5.0f) {
+#endif
 		try {
 			options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 			env = Ort::Env(OrtLoggingLevel::ORT_LOGGING_LEVEL_ERROR, "nemo_vad_inference");
-			model = make_unique<Ort::Session>(env, modelPath.c_str(), options);
+
+#if defined(__ANDROID__)			
+            vector<uint8_t> modelData = readAsset(manager, (char*)modelPath.c_str());
+#elif defined(_WIN32)
+			vector<uint8_t> modelData = readFile(string(modelPath.begin(), modelPath.end()));
+#endif
+            model = make_unique<Ort::Session>(env, modelData.data(), modelData.size(), options);
 		}
 		catch (const Ort::Exception& e) {
-			std::cerr << "Error creating session: " << e.what() << std::endl;
+			//std::cerr << "Error creating session: " << e.what() << std::endl;
 		}
 
 		bufferSize = (int)((float)sampleRate * bufferSizeSeconds);
 		rawAudioBuffer = vector<float>(bufferSize, 0.0f);
-	}
-
-	vector<float> stdNormalize(vector<float>& audio) {
-		vector<float> out;
-
-		int num = audio.size();
-		if (!num)
-			return out;
-
-		float mean = 0.0f;
-		float std = 0.0f;
-
-		for (int i = 0; i < num; i++)
-			mean += audio[i];
-		mean /= (float)num;
-
-		for (int i = 0; i < num; i++)
-			std += pow(audio[i] - mean, 2.0f);
-		std /= (float)num;
-		std = sqrt(std);
-
-		for (int i = 0; i < num; i++) {
-			float val = (audio[i] - mean) / (std + 1.0e-5f);
-			out.push_back(val);
-		}
-
-		return out;
 	}
 
 	vector<float> maxNormalize(vector<float> &audio) {
@@ -67,10 +56,10 @@ public:
 		if (!audio.size())
 			return out;
 
-		float maxValue = abs(audio[0]);
+		float maxValue = audio[0];
 		for (int i = 0; i < audio.size(); i++) {
-			if (abs(audio[i]) > maxValue)
-				maxValue = abs(audio[i]);
+			if (audio[i] > maxValue)
+				maxValue = audio[i];
 		}
 
 		for (int i = 0; i < audio.size(); i++)
@@ -89,7 +78,8 @@ public:
 		int numLastSegmentsToCheck = (int)(chunkSeconds / 0.020f);
 		// clamp the value
 		numLastSegmentsToCheck = std::min((int)vadOut.size(), numLastSegmentsToCheck);
-		for (int i = (int)vadOut.size() - 1; i >= (int)vadOut.size() - numLastSegmentsToCheck; i--)
+		
+        for (int i = (int)vadOut.size() - 1; i >= (int)vadOut.size() - numLastSegmentsToCheck; i--)
 		{
 			if (vadOut[i] == true) {
 				hasSpeech = true;
@@ -100,29 +90,33 @@ public:
 		return hasSpeech;
 	}
 
+	float softmax(float x0, float x1) {	// softmax for numerical stability
+		float maxVal = std::max(x0, x1);
+
+		float e0 = std::exp(x0 - maxVal);
+		float e1 = std::exp(x1 - maxVal);
+		float sum = e0 + e1;
+
+		return (e1 / sum);
+	}
+
 	vector<bool> forward(vector<float> chunk, bool streaming=true) {
 		// return 1.0;	// <-- for testing only
 		vector<float> normAudio;
 
 		if (!streaming) {
-			normAudio = maxNormalize(chunk);
-			//normAudio = chunk;
+			normAudio = chunk; //maxNormalize(chunk);
 		}
 		else {
 			// (TODO: test situation where chunk.size() > bufferSize)
 			rawAudioBuffer.insert(rawAudioBuffer.end(), chunk.begin(), chunk.end());
 			rawAudioBuffer.erase(rawAudioBuffer.begin(), rawAudioBuffer.begin() + chunk.size());
-			
-			// "Pre-Processing Not Needed" according to https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0
+            normAudio = maxNormalize(rawAudioBuffer);
 			//normAudio = rawAudioBuffer;
-			//normAudio = stdNormalize(rawAudioBuffer);
-			normAudio = maxNormalize(rawAudioBuffer);
 		}
 
 		vector<float> mel = computeFeatures.computeLogMel(normAudio, false, true);
 		int n_mel = mel.size() / 80;
-		
-		//Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
 
 		std::vector<int64_t> inputAudioDims = { 1, 80, (int64_t)n_mel };
 		std::vector<int64_t> inputLengthDims = { 1 };
@@ -152,7 +146,10 @@ public:
 		vector<bool> vadOut;
 		int numOutputs = (int)outShape[1];
 		for (int i = 0; i < numOutputs; i++) {
-			bool tmpOut = (logits[i * 2 + 0] < logits[i * 2 + 1]);
+			//float p = exp(logits[i * 2 + 1]) / (exp(logits[i * 2 + 0]) + exp(logits[i * 2 + 1]));
+			float p = softmax(logits[i * 2 + 0], logits[i * 2 + 1]);
+            // __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "P_speech = %.2f", p);
+            bool tmpOut = (p > 0.5f); //(logits[i * 2 + 0] < logits[i * 2 + 1]);
 			vadOut.push_back(tmpOut);
 		}
 

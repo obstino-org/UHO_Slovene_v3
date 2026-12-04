@@ -309,7 +309,7 @@ public:
         }
         catch (Ort::Exception& e) {
 #if defined(__ANDROID__)
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Izpis", "%s", e.what());
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "%s", e.what());
 #endif
         }
     }

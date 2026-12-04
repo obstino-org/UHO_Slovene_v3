@@ -16,6 +16,10 @@
 #include <android/log.h>
 #endif
 
+#ifndef LOG_TAG
+#define LOG_TAG "UHO_Izpis"
+#endif
+
 using namespace std;
 
 #ifndef _MSC_VER
@@ -47,14 +51,14 @@ vector<uint8_t> readFile(string filePath) {
 
 #if defined(__ANDROID__)
 vector<uint8_t> readAsset(AAssetManager* manager, char* assetFileName) {
-    __android_log_print(ANDROID_LOG_INFO, "UHO_Izpis", "Opening asset with name %s", assetFileName);
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Opening asset with name %s", assetFileName);
     AAsset* asset = AAssetManager_open(manager, assetFileName, AASSET_MODE_BUFFER);
     if (asset == nullptr) {
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Izpis", "asset is NULL");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "asset is NULL");
         return {};
     }
     else
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Izpis", "asset is OK");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "asset is OK");
 
     uint8_t* buffer = (uint8_t*)AAsset_getBuffer(asset);
     long len = AAsset_getLength(asset);

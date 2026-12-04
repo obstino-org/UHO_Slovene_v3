@@ -149,7 +149,7 @@ public:
         auto t1 = chrono::high_resolution_clock::now();
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Izpis", "sortformer timing: %lli [ms]", chrono::duration_cast<chrono::milliseconds>(t1 - t0).count());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "sortformer timing: %lli [ms]", chrono::duration_cast<chrono::milliseconds>(t1 - t0).count());
 #endif
         //wcout << "sortformer timing: " << (double)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count() / 1000.0 << endl;
 

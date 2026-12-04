@@ -1,6 +1,8 @@
-﻿// UHO Windows v3.0
+﻿// UHO Global v3.0.0 for Windows
 // Copyright (c) obstino-org. All rights reserved.
 // Licensed under the MIT License.
+
+#define UHO_VERSION 300
 
 #define _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING
 #define _CRT_SECURE_NO_WARNINGS
@@ -8,10 +10,12 @@
 
 #pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment (lib, "comctl32.lib")
 
 #include <windows.h>
 #include <windowsx.h>
 #include <Richedit.h>
+#include <CommCtrl.h>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -21,11 +25,15 @@
 #include <regex>
 #include <queue>
 #include <mutex>
+#include <filesystem>
+#include <io.h>
+#include <fcntl.h>
 
 #include "nemo_realfeed.h"
 #include "nemo_punct_capit.h"
+#include "download.h"
 
-#include "resource.h"
+#define IDI_ICON1	101
 
 #define SX GetSystemMetrics(SM_CXSCREEN)
 #define SY GetSystemMetrics(SM_CYSCREEN)
@@ -34,8 +42,9 @@
 #define OVERLAY_HEIGHT	80
 #define LINE_HEIGHT	(OVERLAY_HEIGHT/2)
 
-#define MAIN_WINDOW_WIDTH 290
-#define MAIN_WINDOW_HEIGHT 250
+#define BASE_WIDTH 270
+#define MAIN_WINDOW_WIDTH (BASE_WIDTH + 70)
+#define MAIN_WINDOW_HEIGHT 270
 #define TOP_OFFSET 20	// first button y offset
 
 #define IDC_RADIO_QUALITY1	100
@@ -51,8 +60,11 @@
 #define IDC_BUTTON_STARTSTOP	300
 
 #define IDC_CHECKBOX_SHOWCAPTIONS	400
+#define IDC_CHECKBOX_SPEAKERCHANGE	401
 
 #define ID_EDIT_COPY 500
+
+#define IDC_BUTTON_DONATE 700
 
 HWND hWndOverlay = NULL;
 HWND hWndPrintout = NULL;
@@ -73,7 +85,7 @@ HFONT font = CreateFont(
 	L"Arial");
 
 HFONT hFontGui = CreateFont(
-	0,
+	19,
 	0,
 	0,
 	0,
@@ -88,23 +100,81 @@ HFONT hFontGui = CreateFont(
 	DEFAULT_PITCH,
 	L"Segoe UI");
 
+HFONT hFontGuiSm = CreateFont(
+	14,
+	0,
+	0,
+	0,
+	FW_NORMAL,
+	FALSE,
+	FALSE,
+	FALSE,
+	ANSI_CHARSET,
+	OUT_DEFAULT_PRECIS,
+	CLIP_DEFAULT_PRECIS,
+	DEFAULT_QUALITY,
+	DEFAULT_PITCH,
+	L"Segoe UI");
+
+class LanguageInfo {
+public:
+	wstring comboText;	// dropdown combo-box text for this language
+	//wstring modelPath;
+	//wstring vocabPath;
+	//wstring urlModel;
+	//wstring urlVocab;
+	map<wstring, UrlFileInfo> urlFileMap;
+
+	bool unspacedText;	// for char based models, such as Japanese model
+	bool isConformer;
+	float timeBias;
+	bool suppressTokens;
+	TokenizerType pncTokType;
+	vector<wstring> pncSymbols;
+	bool pncUseCapitalLetters;
+
+	LanguageInfo(
+		wstring comboText,
+		map<wstring, UrlFileInfo> urlFileMap,
+		bool isConformer = false,
+		float timeBias = 0.0f,
+		bool unspacedText = false,
+		bool suppressTokens = false,
+		TokenizerType pncTokType = TokenizerType::none,
+		vector<wstring> pncSymbols = {},
+		bool pncUseCapitalLetters = true
+	) :
+		comboText(comboText), urlFileMap(urlFileMap), isConformer(isConformer), timeBias(timeBias), unspacedText(unspacedText), suppressTokens(suppressTokens), pncTokType(pncTokType), pncSymbols(pncSymbols), pncUseCapitalLetters(pncUseCapitalLetters)
+	{
+	}
+};
+
+// url not used in Slovenian variant of UHO Windows app (models are part of the app), but is put here for reference
+vector <LanguageInfo> langInfo = {
+	LanguageInfo(L"Slovenian (sl-SI)", { {L"asr_model", UrlFileInfo(L"https://github.com/obstino-org/UHO_Global/releases/download/v3.0.0-assets2/ASRMODEL_sl.int8.onnx", L"ASRMODEL_sl.int8.onnx")}, {L"asr_vocab", UrlFileInfo(L"https://github.com/obstino-org/UHO_Global/releases/download/v3.0.0-assets2/ASRVOCAB_sl.txt", L"ASRVOCAB_sl.txt")}, {L"pnc_model", UrlFileInfo(L"https://github.com/obstino-org/UHO_Global/releases/download/v3.0.0-assets2/PNCMODEL_punct_sl_quantized_weights.onnx", L"PNCMODEL_punct_sl_quantized_weights.onnx")}, {L"pnc_vocab", UrlFileInfo(L"https://github.com/obstino-org/UHO_Global/releases/download/v3.0.0-assets2/PNCVOCAB_sl.txt", L"PNCVOCAB_sl.txt")} }, true, 0.0f, false, true, TokenizerType::RoBERTa, { L"", L"!", L",", L".", L"?" }, true)
+};
+
 shared_ptr<NeMoRealFeed> g_NeMoRealFeed;
 shared_ptr<NeMoPC> g_NeMoPunctCapit;
 
+thread mainWndLooperThread;
+bool g_showCaptions = true;
+bool g_speakerChange = true;
+
 mutex textLock;
-wstring fullText = L"Tukaj bodo prikazani samodejni podnapisi.";	// L"";
+wstring fullText = L"Podnapisi bodo prikazani tukaj.";	// L"";
 wstring truncFullText = fullText; //L"";
 int fullTextCutIndex = 0;
 
 auto lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
-wstring incFullText;
+wstring incFullText = L"";
 
 void fullTextUpdater(std::stop_token stop_token) {
 	int newLen = 0;
 	int prevLen = 0;
 	float prevLettersPerSec = 5.0f;
 	float endIndex = 0.0f;
-	
+
 	int minLettersPerSecond = 5;	// config
 	int maxLettersPerSecond = 100;	// config
 	float normalSecondsPerUpdate = g_NeMoRealFeed->getTimeASR(); //0.6f;	// config
@@ -120,21 +190,20 @@ void fullTextUpdater(std::stop_token stop_token) {
 			prevLen = newLen;
 			endIndex = std::clamp(endIndex, 0.0f, (float)newLen);
 		}
-		
+
 		float lettersPerSec;
 		if (newLen == prevLen) {
-			lettersPerSec = prevLettersPerSec; //maxLettersPerSecond;
+			lettersPerSec = prevLettersPerSec;
 		}
 		else {
 			normalSecondsPerUpdate = g_NeMoRealFeed->getTimeASR();
 			float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
-			//secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
 			secondsPerLetter = std::clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
 			lettersPerSec = 1.0f / secondsPerLetter;
-			wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
+			//wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
 			prevLettersPerSec = lettersPerSec;
 		}
-		
+
 		auto t0 = chrono::high_resolution_clock::now();
 		std::this_thread::sleep_for(std::chrono::milliseconds(30));
 		auto t1 = chrono::high_resolution_clock::now();
@@ -143,10 +212,16 @@ void fullTextUpdater(std::stop_token stop_token) {
 		float letterIncrement = timeElapsedSeconds * lettersPerSec;
 
 		endIndex += letterIncrement;
+
+		if (prevLen == 0) { // todo check if needed
+			prevLen = newLen;
+			endIndex = newLen;
+		}
+
 		if (endIndex >= (float)prevLen) {
 			prevLen = newLen;
 		}
-		
+
 		endIndex = std::clamp(endIndex, 0.0f, (float)newLen);
 
 		textLock.lock();
@@ -156,11 +231,33 @@ void fullTextUpdater(std::stop_token stop_token) {
 	}
 }
 
+wstring replaceSubstring(wstring strIn, wstring subStr, wstring replacement) {
+	int idx;
+	while ((idx = strIn.find(subStr)) != wstring::npos)
+		strIn = strIn.replace(idx, subStr.length(), replacement);
+	return strIn;
+}
+
 void updateFullText(wstring newFullText) {
+	//wprintf(L"[updateFullText] newFullText=\"%s\"\n", newFullText.c_str());
+
 	textLock.lock();
 	wstring prevFullText = fullText;
+	textLock.unlock();
+
+	if (g_NeMoPunctCapit != nullptr) {
+		//wprintf(L"prevFullText = \"%s\", newFullText = \"%s\"\n", prevFullText.c_str(), newFullText.c_str());
+
+		auto t0 = chrono::high_resolution_clock::now();
+		newFullText = g_NeMoPunctCapit->punctuateAndCapitalize(prevFullText, newFullText);
+		auto t1 = chrono::high_resolution_clock::now();
+
+		//wprintf(L"PNC time = %i ms\n", (int)chrono::duration_cast<chrono::milliseconds>(t1 - t0).count());
+		//wprintf(L"now newFullText = %s\n", newFullText.c_str());
+	}
+
+	textLock.lock();
 	fullText = newFullText;
-	wprintf(L"\n\n\nfullText = %s\n\n\n", fullText.c_str());
 	lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
 	textLock.unlock();
 }
@@ -171,48 +268,12 @@ void newTextCallback(wstring newFullText)
 		textLock.lock();
 		fullText = truncFullText = L"";
 		fullTextCutIndex = 0;
+		incFullText = L"";
 		textLock.unlock();
 		return;
 	}
 
-	textLock.lock();
-	PC_WordToks wtPrevFullText(blk + fullText);
-	textLock.unlock();
-
-	//newFullText = correctWstringMapping(newFullText);
-	PC_WordToks wtNewFullText(blk + newFullText);
-	
-	wcout << endl;
-	auto t0 = std::chrono::high_resolution_clock::now();
-	newFullText = g_NeMoPunctCapit->punctuateAndCapitalize(wtPrevFullText, wtNewFullText).toString();
-	auto t1 = std::chrono::high_resolution_clock::now();
-	wprintf(L"punctuateAndCapitalize time = %lld [ms]\n", chrono::duration_cast<chrono::milliseconds>(t1 - t0).count());
-
-	// newFullText contains updated text
-	wstring prevFullText = fullText;
-	int prevFullTextLen = prevFullText.length();
-	int newFullTextLen = newFullText.length();
-	//int msDelay = 0;
-
 	updateFullText(newFullText);
-	/*
-	if (newFullTextLen <= prevFullTextLen) {
-		updateFullText(newFullText);
-		return;
-	}
-
-	int maxTotalDelayMs = std::min(500, (int)(1000.0 * g_NeMoRealFeed->captureStepSeconds));
-	int delayMs = maxTotalDelayMs / (newFullTextLen - prevFullTextLen);
-	for (int len = prevFullTextLen; len <= newFullTextLen; len++) {
-		wstring incrementalFullText = newFullText.substr(0, len);
-		updateFullText(incrementalFullText);
-		std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
-	}*/
-
-	/*textLock.lock();
-	fullText = newFullText;
-	lastUpdateTime = std::chrono::system_clock::now().time_since_epoch();
-	textLock.unlock();*/
 }
 
 bool g_bStarted = false;
@@ -228,9 +289,7 @@ queue<MainWndMsgs> mainQueue;
 
 void stopNeMo(HWND hWnd) {
 	g_NeMoRealFeed->NeMoStopFeed();
-	// wait for it to stop (TODO do some kindof timeout)
-	while (g_NeMoRealFeed->NeMoIsRunning())
-		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	g_NeMoPunctCapit = nullptr;
 
 	SetWindowText(GetDlgItem(hWnd, IDC_BUTTON_STARTSTOP), L"START");
 	g_bStarted = false;
@@ -250,23 +309,76 @@ void startNeMo(HWND hWnd) {
 
 	wcout << (micOrSpeakers ? L"mic" : L"stream") << endl;
 
-	g_NeMoRealFeed->NeMoBeginFeed(newTextCallback, micOrSpeakers);
+	int iSel = 0;
+	wstring modelPath = langInfo[iSel].urlFileMap[L"asr_model"].path;
+	wstring vocabPath = langInfo[iSel].urlFileMap[L"asr_vocab"].path;
+	bool unspacedText = langInfo[iSel].unspacedText;	// true for Japanese char-based model
+	float timeBias = langInfo[iSel].timeBias;
+	bool suppressTokens = langInfo[iSel].suppressTokens;
+	bool isConformer = langInfo[iSel].isConformer;
+
+	if (langInfo[iSel].urlFileMap.contains(L"pnc_model") && langInfo[iSel].urlFileMap.contains(L"pnc_vocab")) {
+		wstring pncModelPath = langInfo[iSel].urlFileMap[L"pnc_model"].path;
+		wstring pncVocabPath = langInfo[iSel].urlFileMap[L"pnc_vocab"].path;
+		TokenizerType pncTokType = langInfo[iSel].pncTokType;
+		vector<wstring> punctSymbols = langInfo[iSel].pncSymbols;
+		bool useCapitalLetters = langInfo[iSel].pncUseCapitalLetters;
+		g_NeMoPunctCapit = make_shared<NeMoPC>(pncModelPath, pncVocabPath, pncTokType, punctSymbols, useCapitalLetters);
+	}
+
+	bool experimental = g_speakerChange;
+
+	g_NeMoRealFeed->NeMoBeginFeed(modelPath, vocabPath, newTextCallback, micOrSpeakers, timeBias, unspacedText, false, isConformer, suppressTokens, experimental);
+
 	g_bStarted = true;
 	// wait for it to start (TODO do some kindof timeout)
 	while (!g_NeMoRealFeed->NeMoIsRunning())
-		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		Sleep(100);
 
 	SetWindowText(GetDlgItem(hWnd, IDC_BUTTON_STARTSTOP), L"STOP");
 }
 
-void mainWndLooper(HWND hWnd) {
+bool isLangInstalled(LanguageInfo& lang) {
+	bool asrOK;
+	bool pncOK;
 
+	if (lang.urlFileMap.contains(L"asr_model") &&
+		lang.urlFileMap.contains(L"asr_vocab") &&
+		std::filesystem::exists(lang.urlFileMap[L"asr_model"].path) &&
+		std::filesystem::exists(lang.urlFileMap[L"asr_vocab"].path) &&
+		std::filesystem::file_size(lang.urlFileMap[L"asr_model"].path) > 0 &&
+		std::filesystem::file_size(lang.urlFileMap[L"asr_vocab"].path) > 0)
+	{
+		asrOK = true;
+	}
+	else {
+		asrOK = false;
+	}
+
+	if (!lang.urlFileMap.contains(L"pnc_model") ||
+		!lang.urlFileMap.contains(L"pnc_vocab"))
+	{
+		pncOK = true;
+	}
+	else if (std::filesystem::exists(lang.urlFileMap[L"pnc_model"].path) &&
+		std::filesystem::exists(lang.urlFileMap[L"pnc_vocab"].path) &&
+		std::filesystem::file_size(lang.urlFileMap[L"pnc_model"].path) > 0 &&
+		std::filesystem::file_size(lang.urlFileMap[L"pnc_vocab"].path) > 0) {
+		pncOK = true;
+	}
+	else {
+		pncOK = false;
+	}
+
+	return (asrOK && pncOK);
+}
+
+void mainWndLooper(HWND hWnd) {
 	while (true) {
 		// get element from queue if there's any
 		mainQueueLock.lock();
 		if (!mainQueue.size()) {
 			mainQueueLock.unlock();
-			std::this_thread::sleep_for(std::chrono::milliseconds(100));
 			continue;
 		}
 		MainWndMsgs msg = mainQueue.front();
@@ -275,10 +387,14 @@ void mainWndLooper(HWND hWnd) {
 
 		switch (msg) {
 		case StartStop:
-			if (g_bStarted == true)
+			if (g_bStarted == true) {
 				stopNeMo(hWnd);
-			else
+				EnableWindow(GetDlgItem(hWnd, IDC_CHECKBOX_SPEAKERCHANGE), TRUE);
+			}
+			else {
+				EnableWindow(GetDlgItem(hWnd, IDC_CHECKBOX_SPEAKERCHANGE), FALSE);
 				startNeMo(hWnd);
+			}
 
 			break;
 		case SwitchSoundSource:
@@ -286,7 +402,7 @@ void mainWndLooper(HWND hWnd) {
 				wcout << L"g_bStarted = false (SwitchSoundSource)" << endl;
 				break;
 			}
-			
+
 			stopNeMo(hWnd);
 			startNeMo(hWnd);
 			break;
@@ -300,45 +416,58 @@ void mainWndLooper(HWND hWnd) {
 	}
 }
 
-thread mainWndLooperThread;
-bool g_showCaptions = true;
-
 LRESULT CALLBACK mainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+	static HWND wndDonate;
+	static HANDLE iconDonate = NULL;
 	static HWND wndShowCaptions;
-
+	static HWND wndSpeakerChange;
+	
 	switch (uMsg) {
 	case WM_CREATE: {
-		// Create sound source buttons
+		// Create donation button
+		wndDonate = CreateWindowEx(
+			0,
+			L"BUTTON",
+			L"",
+			WS_VISIBLE | WS_CHILD | BS_ICON | BS_CENTER | BS_VCENTER | BS_DEFPUSHBUTTON,
+			10, TOP_OFFSET + 160,
+			30, 30,
+			hWnd,
+			(HMENU)IDC_BUTTON_DONATE, NULL, NULL
+		);
+		iconDonate = LoadImage(GetModuleHandle(NULL), L"donate_2_new.ico", IMAGE_ICON, 0, 0, LR_LOADFROMFILE);
+		SendMessage(wndDonate, BM_SETIMAGE, (WPARAM)IMAGE_ICON, (LPARAM)iconDonate);
 
-		HWND wndVirZvoka = CreateWindowEx(0,
+		// Create sound source buttons
+		HWND wndSoundSource = CreateWindowEx(0,
 			L"BUTTON",
 			L"Vir zvoka",
 			WS_VISIBLE | WS_CHILD | BS_GROUPBOX,
-			5, TOP_OFFSET, 250, 95,
+			5, TOP_OFFSET, BASE_WIDTH + 30, 95,
 			hWnd,
 			(HMENU)IDC_GROUPBOX2,
 			NULL,
 			NULL);
 
-		HWND wndZvocniki = CreateWindowEx(
+		HWND wndSpeakers = CreateWindowEx(
 			0,
 			L"BUTTON",
-			L"Zvočniki",
+			L"Zvočniki/Slušalke",
 			BS_AUTORADIOBUTTON | WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP,
-			10, TOP_OFFSET + 25, 220, 25,
+			10, TOP_OFFSET + 25, BASE_WIDTH, 25,
 			hWnd,
 			(HMENU)IDC_RADIO_SOURCE_AUDIO,
 			NULL,
 			NULL);
 
 
-		HWND wndMikrofon = CreateWindowEx(
+		HWND wndMicrophone = CreateWindowEx(
 			0,
 			L"BUTTON",
 			L"Mikrofon",
 			BS_AUTORADIOBUTTON | WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-			10, TOP_OFFSET + 55, 220, 25,
+			10, TOP_OFFSET + 55, BASE_WIDTH, 25,
 			hWnd,
 			(HMENU)IDC_RADIO_SOURCE_MIC,
 			NULL,
@@ -352,7 +481,7 @@ LRESULT CALLBACK mainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			L"BUTTON",
 			L"Podnapisi v spodnji vrstici",
 			BS_CHECKBOX | WS_CHILD | WS_VISIBLE | BST_CHECKED | BS_MULTILINE,
-			10, TOP_OFFSET + 100, 250, 25,
+			10, TOP_OFFSET + 100, BASE_WIDTH + 30, 25,
 			hWnd,
 			(HMENU)IDC_CHECKBOX_SHOWCAPTIONS,
 			NULL,
@@ -360,34 +489,56 @@ LRESULT CALLBACK mainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 		SendMessage(wndShowCaptions, BM_SETCHECK, (WPARAM)BST_CHECKED, 0);
 
+		// Create checkbox (to show captions or not)
+		wndSpeakerChange = CreateWindowEx(
+			0,
+			L"BUTTON",
+			L"Sprememba govorcev (eksperimentalno)",
+			BS_CHECKBOX | WS_CHILD | WS_VISIBLE | BST_CHECKED | BS_MULTILINE,
+			10, TOP_OFFSET + 125, BASE_WIDTH + 30, 25,
+			hWnd,
+			(HMENU)IDC_CHECKBOX_SPEAKERCHANGE,
+			NULL,
+			NULL);
+
+		SendMessage(wndSpeakerChange, BM_SETCHECK, (WPARAM)BST_CHECKED, 0);
+
 		// Create Start/Stop button
 
 		HWND wndStart = CreateWindowEx(0,
 			L"BUTTON",
 			L"START",
 			WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-			80, TOP_OFFSET + 140,
+			105, TOP_OFFSET + 165,
 			100, 25,
 			hWnd,
 			(HMENU)IDC_BUTTON_STARTSTOP,
 			NULL,
 			NULL);
 
-		SendMessage(wndVirZvoka, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
-		SendMessage(wndZvocniki, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
-		SendMessage(wndMikrofon, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
+		SendMessage(wndSoundSource, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
+		SendMessage(wndSpeakers, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
+		SendMessage(wndMicrophone, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
 		SendMessage(wndStart, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
 		SendMessage(wndShowCaptions, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
+		SendMessage(wndSpeakerChange, WM_SETFONT, (WPARAM)hFontGui, (LPARAM)TRUE);
+
+		SetTimer(hWnd, 0, 100, 0);	// timer to show/hide delete language button
 
 		mainWndLooperThread = thread(mainWndLooper, hWnd);
 	} break;
 
 	case WM_COMMAND:
 		switch (LOWORD(wParam)) {
+
 		case IDC_BUTTON_STARTSTOP:
 			mainQueueLock.lock();
 			mainQueue.push(StartStop);
 			mainQueueLock.unlock();
+			break;
+
+		case IDC_BUTTON_DONATE:
+			ShellExecute(0, L"open", L"http://obstino.org/uho_podnapisi/donate.php", L"", L"", SW_SHOWNORMAL);
 			break;
 
 		case IDC_RADIO_SOURCE_AUDIO:
@@ -400,22 +551,21 @@ LRESULT CALLBACK mainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		case IDC_CHECKBOX_SHOWCAPTIONS:
 			g_showCaptions = (IsDlgButtonChecked(hWnd, IDC_CHECKBOX_SHOWCAPTIONS) == BST_CHECKED);
 			break;
+
+		case IDC_CHECKBOX_SPEAKERCHANGE:
+			g_speakerChange = (IsDlgButtonChecked(hWnd, IDC_CHECKBOX_SPEAKERCHANGE) == BST_CHECKED);
+			break;
 		}
+
 		break;
 
 	case WM_DESTROY:
-		/*
-		// TODO stop looper thread
-		if (g_NeMoRealFeed->NeMoIsRunning()) {
-			g_NeMoRealFeed->NeMoStopFeed();
-			while (g_NeMoRealFeed->NeMoIsRunning())
-				std::this_thread::sleep_for(std::chrono::milliseconds(100));
-		}*/
 		wcout << L"sending StopSelf\n";
+
 		mainQueueLock.lock();
 		mainQueue.push(StopSelf);
 		mainQueueLock.unlock();
-		
+
 		PostQuitMessage(0);
 		break;
 	}
@@ -456,6 +606,57 @@ void DebugWString(const std::wstring& ws) {
 	}
 }
 
+bool isChinese(uint32_t c) {
+	uint32_t code = (uint32_t)c;
+	return ((code >= 0x4E00 && code <= 0x62FF) ||
+		(code >= 0x6300 && code <= 0x77FF) ||
+		(code >= 0x7800 && code <= 0x8CFF) ||
+		(code >= 0x8D00 && code <= 0x9FCC) ||
+		(code >= 0x3400 && code <= 0x4DB5) ||
+		(code >= 0x20000 && code <= 0x215FF) ||
+		(code >= 0x21600 && code <= 0x230FF) ||
+		(code >= 0x23100 && code <= 0x245FF) ||
+		(code >= 0x24600 && code <= 0x260FF) ||
+		(code >= 0x26100 && code <= 0x275FF) ||
+		(code >= 0x27600 && code <= 0x290FF) ||
+		(code >= 0x29100 && code <= 0x2A6DF) ||
+		(code >= 0x2A700 && code <= 0x2B734) ||
+		(code >= 0x2B740 && code <= 0x2B81D) ||
+		(code >= 0x2B820 && code <= 0x2CEAF) ||
+		(code >= 0x2CEB0 && code <= 0x2EBEF) ||
+		(code >= 0x2F800 && code <= 0x2FA1F));
+}
+
+bool isJapanese(uint32_t c) {
+	uint32_t code = (uint32_t)c;
+	return ((code >= 0x3040 && code <= 0x309F) ||
+		(code >= 0x30A0 && code <= 0x30FF) ||
+		(code >= 0x4E00 && code <= 0x9FFF) ||
+		(code >= 0x3000 && code <= 0x303F) ||
+		(code >= 0xFF00 && code <= 0xFFEF) ||
+		(code >= 0x31F0 && code <= 0x31FF));
+}
+
+bool isThai(uint32_t c) {
+	uint32_t code = (uint32_t)c;
+	return (code >= 0x0E00 && code <= 0x0E7F);
+}
+
+bool isKoreanWithHan(uint32_t c) {
+	uint32_t code = (uint32_t)c;
+	return ((code >= 0xAC00 && code <= 0xD7A3) ||
+		(code >= 0x1100 && code <= 0x11FF) ||
+		(code >= 0x3130 && code <= 0x318F) ||
+		(code >= 0xA960 && code <= 0xA97F) ||
+		(code >= 0xD7B0 && code <= 0xD7FF) ||
+		(code >= 0x4E00 && code <= 0x9FFF) ||
+		(code >= 0xF900 && code <= 0xFAFF));
+}
+
+bool isUnspacedCharLanguage(wint_t c) {
+	return (isChinese(c) || isJapanese(c) || isThai(c) || isKoreanWithHan(c));
+}
+
 LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	static HBRUSH rectBrush;
@@ -474,7 +675,7 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 
 	case WM_TIMER: {
 		textLock.lock();
-		
+
 		auto time2 = std::chrono::system_clock::now().time_since_epoch();
 		bool dontShowCaptions = std::chrono::duration_cast<chrono::seconds>(time2 - lastUpdateTime).count() >= 10 || !g_showCaptions;
 		if (dontShowCaptions) {
@@ -482,11 +683,6 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 			truncFullText = L"";
 		}
 
-		/*
-		if (fullText.length() && fullTextCutIndex <= fullText.length()) {
-			if (fullTextCutIndex == fullText.length())
-				truncFullText = L"";
-		}*/
 		textLock.unlock();
 
 		HDC hdc, hdcMem;
@@ -507,12 +703,12 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 		FillRect(hdcMem, &r, hbrBlack);
 
 		GetCursorPos(&p);
-		
+
 		int wndX = (SX - OVERLAY_WIDTH) / 2;
 		int wndY = (SY - 2 * OVERLAY_HEIGHT);
 		SetWindowPos(
 			hWnd,
-			HWND_TOPMOST, //HWND_TOP,
+			HWND_TOPMOST,
 			wndX,
 			wndY,
 			OVERLAY_WIDTH,
@@ -520,40 +716,34 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 			SWP_NOACTIVATE | SWP_SHOWWINDOW
 		);
 
-		// <draw>
 		idc = SaveDC(hdc);
-		SetBkColor(hdcMem, captionsBackground);
+		SetBkColor(hdcMem, RGB(127, 127, 127));
 		SetTextColor(hdcMem, RGB(255, 255, 255));
-		
+
 		RECT rect;
 		rect.top = 0;
 		rect.left = 0;
 		rect.right = OVERLAY_WIDTH;
 		rect.bottom = OVERLAY_HEIGHT;
 
-		if(!dontShowCaptions)
+		if (!dontShowCaptions)
 			FillRect(hdcMem, &rect, rectBrush);
 
 		SelectObject(hdcMem, font);
-		
+
 		textLock.lock();
 		wstring tmpFullText = truncFullText;
 
-		//wcout << L"DEBUGGING IT:\n";
-		//DebugWString(fullText);
-		//wcout << L"________________\n";
-
 		while (true) {
-			RECT probeRect = { 0 };
-			probeRect.right = OVERLAY_WIDTH;
+			RECT probeRect;
 
+			memset(&probeRect, 0, sizeof(RECT));
+			probeRect.right = OVERLAY_WIDTH;
 			auto t0 = std::chrono::high_resolution_clock::now();
 			DrawText(hdcMem, tmpFullText.c_str(), -1, &probeRect, DT_LEFT | DT_WORDBREAK | DT_CALCRECT);
 			auto t1 = std::chrono::high_resolution_clock::now();
 			//wprintf(L"DrawText time = %lld [ms]\n", chrono::duration_cast<chrono::milliseconds>(t1 - t0).count());
-			
 			//wcout << "ProbeRect(bottom-top)=" << probeRect.bottom - probeRect.top << "; OVERLAY_HEIGHT=" << OVERLAY_HEIGHT << endl;
-			
 			if (probeRect.bottom - probeRect.top <= OVERLAY_HEIGHT)
 				break;
 
@@ -568,17 +758,24 @@ LRESULT CALLBACK wndOverlayProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 				if (probeRect.bottom - probeRect.top > LINE_HEIGHT)
 					break;
 
-				if (!iswalpha(tmpFullText[i]) && tmpFullText[i] != L'*') {
+				/*
+				// @18.2.2026: code below defaulted to true (otherwise infinite loop with uninterrupted string of characters such as the case with Chinese text)
+				if ((!iswalpha(tmpFullText[i]) && tmpFullText[i] != L'*') || 0 == 0) {
 					lastNonAlphaCharPos = i;
 					if (tmpFullText.length() > lastNonAlphaCharPos)
 						lastNonAlphaCharPos++;
 				}
+				*/
+
+				wint_t c = tmpFullText[i];
+				if ((!iswalpha(c) && c != L'*') || isUnspacedCharLanguage(c))
+					lastNonAlphaCharPos = i;
 			}
 
 			fullTextCutIndex += lastNonAlphaCharPos;
 			tmpFullText = wstring(tmpFullText.begin() + lastNonAlphaCharPos, tmpFullText.end());
 		}
-		
+
 		if (fullTextCutIndex <= incFullText.size()) {
 			truncFullText = wstring(incFullText.begin() + fullTextCutIndex, incFullText.end());
 		}
@@ -613,9 +810,9 @@ void overlayThread()
 	//HWND wndOverlay;
 	WNDCLASSW wc = { 0 };
 	MSG msg;
-	WCHAR lpClass[] = L"UHO_Overlay";
-	WCHAR lpWndName[] = L"UHO Overlay";
-	
+	WCHAR lpClass[] = L"UHO_Transparentno_okno";
+	WCHAR lpWndName[] = L"UHO Transparentno okno";
+
 	wc.style = 0;
 	wc.lpfnWndProc = wndOverlayProc;
 	wc.cbClsExtra = 0;
@@ -693,7 +890,7 @@ void overlayThread()
 
 void resetEdit(HWND hWnd, HWND hEdit) {
 	int padding = 30;
-	
+
 	RECT r;
 	GetClientRect(hWnd, &r);
 
@@ -769,7 +966,7 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		);
 		*/
 		hEdit = CreateWindow(
-			MSFTEDIT_CLASS, L"Tukaj bo izpisano besedilo govora.",
+			MSFTEDIT_CLASS, L"Tukaj bo prikazan izpis govora.",
 			WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_LEFT | ES_MULTILINE | ES_READONLY | WS_BORDER | WS_TABSTOP,
 			0, 0, 0, 0,
 			hWnd,
@@ -825,12 +1022,12 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		if (smoothScroll == true) {
 			double linesPerSec = 4.0;
 			double pixPerSec = editFontSize * linesPerSec;
-			int pixPerIt = (int)(pixPerSec * (double)timerPeriodMs/1000.0);
+			int pixPerIt = (int)(pixPerSec * (double)timerPeriodMs / 1000.0);
 
 			POINT tmpScrollPos = { 0 };
 			SendMessage(hEdit, EM_GETSCROLLPOS, 0, (LPARAM)&tmpScrollPos);
 			tmpScrollPos.y += pixPerIt;
-			if(tmpScrollPos.y < maxScrollPos.y)
+			if (tmpScrollPos.y < maxScrollPos.y)
 				SendMessage(hEdit, EM_SETSCROLLPOS, 0, (LPARAM)&tmpScrollPos);
 			else {
 				SendMessage(hEdit, EM_SETSCROLLPOS, 0, (LPARAM)&maxScrollPos);
@@ -845,9 +1042,14 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		textLock.unlock();
 
 		// Change * symbol to newline
-		//wprintf(L"11111111111>fullTextMod = %s\n", fullTextMod.c_str());
-		fullTextMod = std::regex_replace(fullTextMod, std::wregex(L"\\*"), L"\r\n\r\n");
-		//wprintf(L"22222222222>fullTextMod = %s\n", fullTextMod.c_str());
+		//fullTextMod = std::regex_replace(fullTextMod, std::wregex(L"\\*"), L"\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*!", L"!\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*,", L",\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*.", L".\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*?", L"?\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*¿", L"¿\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*।", L"।\r\n\r\n");
+		fullTextMod = replaceSubstring(fullTextMod, L"*", L"\r\n\r\n");
 
 		// Get selection info
 		DWORD dwSelFrom, dwSelTo;
@@ -856,11 +1058,11 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 
 		// don't update if previous text is same (unless just now text was deselected)
 		if (fullTextMod == prevFullTextMod) {
-			if(isTextSelected)
+			if (isTextSelected)
 				ShowWindow(hStatic, SW_SHOW);
 			else
 				ShowWindow(hStatic, SW_HIDE);
-			
+
 			if (!updateOnDeselect)
 				break;
 			else
@@ -886,9 +1088,8 @@ LRESULT CALLBACK hWndPrintoutProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 		//SendMessage(hEdit, EM_GETSEL, (WPARAM)&dwSelFrom, (LPARAM)&dwSelTo);
 
 		// Update EDIT
-		//SetWindowText(hEdit, fullTextMod.c_str());
 		SetWindowText(hEdit, fullTextMod.c_str());
-		
+
 		// Obtain maximum scroll
 		SendMessage(hEdit, WM_VSCROLL, SB_BOTTOM, 0);
 		//POINT maxScrollPos = { 0 };
@@ -923,8 +1124,8 @@ void printoutThread()
 	//HWND hWndPrintout;
 	WNDCLASSEXW wc = { 0 };
 	MSG msg;
-	WCHAR lpClass[] = L"UHO_Printout";
-	WCHAR lpWndName[] = L"UHO - izpis govora";
+	WCHAR lpClass[] = L"UHO_Izpis";
+	WCHAR lpWndName[] = L"UHO";
 
 	int sx, sy;
 	int initialWidth;
@@ -981,7 +1182,23 @@ void printoutThread()
 	return;
 }
 
-int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
+bool isNumber(string s) {
+	bool ret = true;
+
+	if (!s.length())
+		return false;
+
+	for (int i = 0; i < s.length(); i++) {
+		if (!std::isdigit(s[i])) {
+			ret = false;
+			break;
+		}
+	}
+
+	return ret;
+}
+
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 {
 	_setmode(_fileno(stdout), _O_U16TEXT);	// needed for std::towlower etc.
 	// Set console output to UTF-8
@@ -991,16 +1208,19 @@ int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 
 	LoadLibrary(TEXT("Msftedit.dll"));
 
+	// make sure we can use progress control (download indicator)
+	INITCOMMONCONTROLSEX icc = { 0 };
+	icc.dwSize = sizeof(INITCOMMONCONTROLSEX);
+	icc.dwICC = ICC_PROGRESS_CLASS;
+	InitCommonControlsEx(&icc);
+
 	g_NeMoRealFeed = make_shared<NeMoRealFeed>();
 
 	thread thrOverlay = thread(overlayThread);
 	thread thrPrintout = thread(printoutThread);
 	jthread thrTextUpdater = jthread(fullTextUpdater);
 
-	//Sleep(1000);	// wait so that main window will be displayed on top (i.e. not behind printout window)
-	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-
-	g_NeMoPunctCapit = make_shared<NeMoPC>();
+	Sleep(1000);	// wait so that main window will be displayed on top (i.e. not behind printout window)
 
 	WNDCLASSEX wc = { 0 };
 
@@ -1023,59 +1243,105 @@ int WINAPI _WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR pStr, int nCmd)
 
 	hWnd = CreateWindowEx(WS_EX_OVERLAPPEDWINDOW,
 		wc.lpszClassName,
-		L"UHO v3.0",
+		L"UHO v3",
 		WS_SYSMENU | WS_VISIBLE | WS_MINIMIZEBOX,
 		defXPos, defYPos,
 		MAIN_WINDOW_WIDTH,
 		MAIN_WINDOW_HEIGHT,
 		NULL, NULL, hInst, NULL);
 
-	MSG msg;
+	FileDownloader versionTxtDownloader = FileDownloader(
+		{ UrlFileInfo(L"https://www.obstino.org/uho_windows/version.txt", L"version.txt") }
+	);
 
+	versionTxtDownloader.download(
+		[](float percentage) {},
+		[](bool success) {
+			if (success) {
+				ifstream f("version.txt", std::ios::in | std::ios::binary | std::ios::ate);
+				if (!f.is_open())
+					return;
+				int len = f.tellg();
+				if (len == 0) {
+					f.close();
+					return;
+				}
+
+				f.seekg(0, std::ios::beg);
+
+				string content;
+				content.resize(len);
+				f.read(&content[0], len);
+
+				f.close();
+
+				// now compare versions (content is at least 1 bytes as we checked above)
+				if (isNumber(content)) {
+					int num = std::atoi(content.c_str());
+					if (num != UHO_VERSION) {
+						int ret = MessageBox(0, L"Na voljo je novejša različica aplikacije UHO za Windows. Prenesete jo lahko na www.obstino.org/uho\nAli želite odpreti spletno stran?", L"Na voljo je posodobitev", MB_ICONINFORMATION | MB_YESNO);
+						if (ret == IDYES) {
+							ShellExecute(0, L"open", L"www.obstino.org/uho", L"", L"", SW_SHOWNORMAL);
+						}
+					}
+				}
+				else {
+					// file read was not a number
+					return;
+				}
+			}
+		}
+	);
+
+	MSG msg;
 	while (GetMessage(&msg, NULL, 0, 0)) {
 		TranslateMessage(&msg);
 		DispatchMessage(&msg);
 	}
+
 	wcout << L"Outside GetMessage in WinMain" << endl;
-	if(mainWndLooperThread.joinable())
+	if (mainWndLooperThread.joinable())
 		mainWndLooperThread.join();
 
-	if(hWndOverlay)
+	if (hWndOverlay)
 		SendMessage(hWndOverlay, WM_DESTROY, 0, 0);
-	if(hWndPrintout)
+	if (hWndPrintout)
 		SendMessage(hWndPrintout, WM_DESTROY, 0, 0);
 
 	thrTextUpdater.request_stop();
-	if(thrOverlay.joinable())
+	if (thrOverlay.joinable())
 		thrOverlay.join();
-	if(thrPrintout.joinable())
+	if (thrPrintout.joinable())
 		thrPrintout.join();
 
 	return EXIT_SUCCESS;
 }
 
-void test();
+void test2();
 
-int main() {
-	// test(); return 0;
+/*int main() {
+	//test2(); return 0;
 	return _WinMain(GetModuleHandle(NULL), 0, GetCommandLineA(), SW_SHOW);
-}
+}*/
 
-void test() {
-	_setmode(_fileno(stdout), _O_U16TEXT);
+void test2() {
+	_setmode(_fileno(stdout), _O_U16TEXT);	// needed for std::towlower etc.
 	// Set console output to UTF-8
 	SetConsoleOutputCP(CP_UTF8);
 	// For wcout, also set the input code page
 	SetConsoleCP(CP_UTF8);
 
-	g_NeMoPunctCapit = make_shared<NeMoPC>();
+	int langIndex = 7;
 
-	wstring s1 = L"Dober dan, moje ime je Blaž. Trenutno preizkušan variatno aplikacije z ločili!";
-	wstring s2 = L"dober dan moje ime je blaž trenutno preizkušam variatno aplikacije z ločili in me zanima";
+	NeMoPC pnc = NeMoPC(
+		langInfo[langIndex].urlFileMap[L"pnc_model"].path,
+		langInfo[langIndex].urlFileMap[L"pnc_vocab"].path,
+		TokenizerType::BERT,
+		langInfo[langIndex].pncSymbols,
+		langInfo[langIndex].pncUseCapitalLetters
+	);
 
-	PC_WordToks wt1(s1);
-	PC_WordToks wt2(s2);
-
-	PC_WordToks wtOut = g_NeMoPunctCapit->punctuateAndCapitalize(wt1, wt2);
-	wcout << wtOut.toString() << endl;
+	wstring text1 = L"Hello, this is a test";
+	wstring text2 = L"hello this is a test of english speech recognition";
+	wcout << pnc.punctuateAndCapitalize(text1, text2);
 }
