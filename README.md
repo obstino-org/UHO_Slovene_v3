@@ -39,7 +39,7 @@ Compiling and running the app requires a special approach, because the app uses 
 
 You have 2 options on **how to compile and run the app**:
 1. *(easy: for testing outside Play Store)* Get the assets (look under Releases [here](https://github.com/obstino-org/UHO_Slovene_v3/releases/tag/release-dependencies)) and copy files from *my_ai_pack\src\main\assets* to *"uho-\*-android\app\src\main\assets"* and delete *"uho-\*-android\my_ai_pack"* folder. This method will allow you to directly Run the app from Android studio. However if you create signed bundle this way, it won't be appropriate for Play Store because of too large of a size (in such a case use method 2)
-2. *(**recommended** multi-step: make a version ready for Play Store)* Get the assets (look under Releases in this repository) and copy the 'my_ai_pack' folder to UHO app base folder. In such a case, delete *"uho-\*-android\app\src\main\assets"* folder. Then refer to *"COMPILE_ADB_UHO.txt"* file on how to compile and run the app.
+2. *(**recommended** multi-step: make a version ready for Play Store)* Get the assets (look under Releases [here](https://github.com/obstino-org/UHO_Slovene_v3/releases/tag/release-dependencies)) and copy the 'my_ai_pack' folder to UHO app base folder. In such a case, delete *"uho-\*-android\app\src\main\assets"* folder. Then refer to *"COMPILE_ADB_UHO.txt"* file on how to compile and run the app.
 
 ### Important notes on UHO for Windows:
 
