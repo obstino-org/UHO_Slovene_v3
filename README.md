@@ -38,14 +38,14 @@ The Android Studio used was *"Android Studio Quail 3 | 2026.1.3 Patch 1"*
 Compiling and running the app requires a special approach, because the app uses "AI packs" to store speech recognition and related AI models/assets. AI packs are in use because otherwise an app's size would be too big to put on Google Play store.
 
 You have 2 options on **how to compile and run the app**:
-1. *(easy: for testing outside Play Store)* Get the assets (look under Releases in this repository) and copy files from *my_ai_pack\src\main\assets* to *"uho-\*-android\app\src\main\assets"* and delete *"uho-\*-android\my_ai_pack"* folder. This method will allow you to directly Run the app from Android studio. However if you create signed bundle this way, it won't be appropriate for Play Store because of too large of a size (in such a case use method 2)
+1. *(easy: for testing outside Play Store)* Get the assets (look under Releases [here](https://github.com/obstino-org/UHO_Slovene_v3/releases/tag/release-dependencies)) and copy files from *my_ai_pack\src\main\assets* to *"uho-\*-android\app\src\main\assets"* and delete *"uho-\*-android\my_ai_pack"* folder. This method will allow you to directly Run the app from Android studio. However if you create signed bundle this way, it won't be appropriate for Play Store because of too large of a size (in such a case use method 2)
 2. *(**recommended** multi-step: make a version ready for Play Store)* Get the assets (look under Releases in this repository) and copy the 'my_ai_pack' folder to UHO app base folder. In such a case, delete *"uho-\*-android\app\src\main\assets"* folder. Then refer to *"COMPILE_ADB_UHO.txt"* file on how to compile and run the app.
 
 ### Important notes on UHO for Windows:
 
 Development environment used was *"Microsoft Visual Studio Community 2022 (64-bit) - Version 17.14.40"* whereas libraries were previously compiled using VS 2019.
 
-In order to compile, you may clone this repository and [download this zip file](TODO) that contains all the runtime dependencies.
+In order to compile, you may clone this repository and [download zip file](https://github.com/obstino-org/UHO_Slovene_v3/releases/tag/release-dependencies) that contains all the runtime dependencies.
 
 Compile-time dependencies are already contained within the source code directories when you clone the repository, namely `/uho-windows/libs` which contain relevant .lib files.
 
@@ -66,8 +66,8 @@ For file download, curl 8.18.0 is used and compiled using `cmake .. -G "Visual S
 -->
 
 ### Assets in this repository
-  - [click here](TODO) to download file dependencies required to compile Windows or Android apps
-  - [click here](TODO) to download Android APKs and Windows installer
+  - [click here](https://github.com/obstino-org/UHO_Slovene_v3/releases/tag/release-dependencies) to download file dependencies required to compile Windows or Android apps
+  - [click here](https://github.com/obstino-org/UHO_Slovene_v3/releases/tag/release-binaries) to download Android APKs and Windows installer
 
 ### Note about older 'UHO legacy' versions:
 
